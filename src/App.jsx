@@ -766,15 +766,17 @@ export default function App() {
                 onClick={() => { setDevice(t.key); if (t.key === "driver") lockAdmin(); }}
                 style={{
                   flex: 1,
+                  minHeight: 44,
                   padding: "10px 0",
-                  borderRadius: 9,
+                  borderRadius: 10,
                   border: "none",
                   fontFamily: "inherit",
                   fontWeight: 800,
-                  fontSize: 13,
+                  fontSize: 15,
                   cursor: "pointer",
                   background: device === t.key ? T.ink : "transparent",
                   color: device === t.key ? T.paper : T.mute,
+                  boxShadow: device === t.key ? "0 2px 8px rgba(17,17,17,0.18)" : "none",
                 }}
               >
                 {t.label}
@@ -784,11 +786,13 @@ export default function App() {
           <button
             onClick={syncNow}
             title="Refresh data"
+            aria-label="Refresh data"
             style={{
-              width: 44,
-              borderRadius: 12,
+              width: 52,
+              borderRadius: 14,
               border: `1.5px solid ${T.line}`,
               background: T.card,
+              color: T.ink,
               fontSize: 17,
               cursor: "pointer",
               fontFamily: "inherit",
@@ -798,7 +802,10 @@ export default function App() {
               animation: syncing ? "spin 0.6s linear" : "none",
             }}
           >
-            ↻
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+              <path d="M20 12a8 8 0 11-2.3-5.6" />
+              <path d="M20 4v5h-5" />
+            </svg>
           </button>
         </div>
 
@@ -933,8 +940,8 @@ export default function App() {
                     border: "none",
                     fontFamily: "inherit",
                     fontWeight: 800,
-                    fontSize: 14,
-                    padding: "8px 2px 10px",
+                    fontSize: 15,
+                    padding: "10px 2px 12px",
                     cursor: "pointer",
                     color: adminTab === t.key ? T.ink : T.mute,
                     borderBottom: adminTab === t.key ? `3px solid ${T.yolk}` : "3px solid transparent",
@@ -966,8 +973,8 @@ export default function App() {
                         border: "none",
                         fontFamily: "inherit",
                         fontWeight: 800,
-                        fontSize: 14,
-                        padding: "8px 2px 10px",
+                        fontSize: 15,
+                        padding: "10px 2px 12px",
                         cursor: "pointer",
                         color: activeInMore ? T.ink : T.mute,
                         borderBottom: activeInMore ? `3px solid ${T.yolk}` : "3px solid transparent",
@@ -985,9 +992,9 @@ export default function App() {
                           zIndex: 20,
                           background: T.paper,
                           border: `1.5px solid ${T.line}`,
-                          borderRadius: 10,
-                          boxShadow: "0 6px 18px rgba(0,0,0,0.12)",
-                          minWidth: 150,
+                          borderRadius: 14,
+                          boxShadow: "0 10px 28px rgba(0,0,0,0.14)",
+                          minWidth: 170,
                           overflow: "hidden",
                         }}
                       >
@@ -1003,8 +1010,9 @@ export default function App() {
                               border: "none",
                               fontFamily: "inherit",
                               fontWeight: 700,
-                              fontSize: 13,
-                              padding: "10px 14px",
+                              fontSize: 15,
+                              minHeight: 44,
+                              padding: "10px 16px",
                               cursor: "pointer",
                               color: T.ink,
                             }}

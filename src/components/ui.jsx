@@ -10,7 +10,7 @@ export const T = {
   yolkDark: "#4E8A00",
   green: "#3E7A1E",
   greenBg: "#E4F7C0",
-  red: "#DD4A2F",
+  red: "#C93F27",
   mute: "#75756E",
   tan: "#F0F0EC",
 };
@@ -30,40 +30,67 @@ export const fmtDateTime = (ts) =>
     ? new Date(ts).toLocaleString("en-NG", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })
     : "";
 
-export const Btn = ({ children, onClick, kind = "primary", full, small, disabled }) => (
-  <button
-    onClick={onClick}
-    disabled={disabled}
-    style={{
-      fontFamily: "inherit",
-      cursor: disabled ? "not-allowed" : "pointer",
-      border: "none",
-      borderRadius: 14,
-      fontWeight: 800,
-      fontSize: small ? 13 : 15,
-      padding: small ? "8px 14px" : "13px 18px",
-      width: full ? "100%" : "auto",
-      opacity: disabled ? 0.45 : 1,
-      background:
-        kind === "primary" ? T.yolk : kind === "green" ? T.green : kind === "ghost" ? "transparent" : kind === "danger" ? "#FBE7E2" : T.tan,
-      color: kind === "green" ? "#fff" : kind === "ghost" ? T.mute : kind === "danger" ? T.red : T.ink,
-      boxShadow: "none",
-    }}
-  >
-    {children}
-  </button>
-);
+// Shows a small spinner in front of in-progress labels ("Saving…", "Claiming…")
+const withSpinner = (children) =>
+  typeof children === "string" && children.endsWith("…") ? (
+    <>
+      <span className="btn-spin" aria-hidden="true" />
+      {children}
+    </>
+  ) : (
+    children
+  );
+
+const BTN_KINDS = {
+  primary: { background: T.yolk, color: T.ink, ledge: "#7FBF1F", raised: true },
+  green: { background: T.green, color: "#fff", ledge: "#24500E", raised: true },
+  ghost: { background: "transparent", color: T.mute, ledge: null, raised: false },
+  danger: { background: "#FBE7E2", color: T.red, ledge: null, raised: false },
+  soft: { background: T.tan, color: T.ink, ledge: null, raised: false },
+};
+
+export const Btn = ({ children, onClick, kind = "primary", full, small, disabled }) => {
+  const k = BTN_KINDS[kind] || BTN_KINDS.soft;
+  return (
+    <button
+      onClick={onClick}
+      disabled={disabled}
+      className={k.raised ? "btn-raised" : kind === "ghost" ? undefined : "btn-soft"}
+      style={{
+        fontFamily: "inherit",
+        cursor: disabled ? "not-allowed" : "pointer",
+        border: kind === "ghost" ? `1.5px solid ${T.line}` : "none",
+        borderRadius: small ? 12 : 14,
+        fontWeight: 800,
+        fontSize: small ? 13 : 16,
+        minHeight: small ? 40 : 52,
+        padding: small ? "8px 16px" : "14px 20px",
+        width: full ? "100%" : "auto",
+        display: "inline-flex",
+        alignItems: "center",
+        justifyContent: "center",
+        gap: 6,
+        opacity: disabled ? 0.45 : 1,
+        background: kind === "ghost" ? "#fff" : k.background,
+        color: k.color,
+        "--ledge": k.ledge || "transparent",
+        letterSpacing: "-0.01em",
+      }}
+    >
+      {withSpinner(children)}
+    </button>
+  );
+};
 
 export const Tag = ({ children, color, bg }) => (
   <span
     style={{
-      fontSize: 11,
-      fontWeight: 700,
-      letterSpacing: 0.4,
-      textTransform: "uppercase",
+      fontSize: 12,
+      fontWeight: 800,
+      letterSpacing: 0,
       color,
       background: bg,
-      padding: "3px 8px",
+      padding: "5px 10px",
       borderRadius: 999,
       whiteSpace: "nowrap",
     }}
@@ -73,7 +100,7 @@ export const Tag = ({ children, color, bg }) => (
 );
 
 export const NumInput = ({ label, value, onChange, width = 90, decimal = false, fractions = false }) => (
-  <label style={{ display: "flex", flexDirection: "column", gap: 4, fontSize: 12, color: T.mute, fontWeight: 600 }}>
+  <label style={{ display: "flex", flexDirection: "column", gap: 6, fontSize: 13, color: "#5E5E58", fontWeight: 700 }}>
     {label}
     <input
       type="text"
@@ -88,12 +115,13 @@ export const NumInput = ({ label, value, onChange, width = 90, decimal = false, 
       }}
       style={{
         width,
-        padding: "10px 10px",
-        fontSize: 16,
-        fontWeight: 700,
+        height: 50,
+        padding: "0 12px",
+        fontSize: 18,
+        fontWeight: 800,
         color: T.ink,
-        border: `1.5px solid ${T.line}`,
-        borderRadius: 8,
+        border: "1.5px solid #DCDCD6",
+        borderRadius: 12,
         background: "#fff",
         fontFamily: "inherit",
       }}
@@ -109,9 +137,9 @@ export const NumInput = ({ label, value, onChange, width = 90, decimal = false, 
               onChange(String(whole + frac));
             }}
             style={{
-              flex: 1, padding: "5px 0", fontSize: 13, fontWeight: 700,
+              flex: 1, minHeight: 36, fontSize: 14, fontWeight: 800,
               color: T.ink, background: T.tan, border: `1px solid ${T.line}`,
-              borderRadius: 6, cursor: "pointer", fontFamily: "inherit",
+              borderRadius: 10, cursor: "pointer", fontFamily: "inherit",
             }}
           >
             {label2}
@@ -123,16 +151,16 @@ export const NumInput = ({ label, value, onChange, width = 90, decimal = false, 
 );
 
 export const TextInput = ({ label, value, onChange, placeholder }) => (
-  <label style={{ display: "flex", flexDirection: "column", gap: 4, fontSize: 12, color: T.mute, fontWeight: 600, flex: 1 }}>
+  <label style={{ display: "flex", flexDirection: "column", gap: 6, fontSize: 13, color: "#5E5E58", fontWeight: 700, flex: 1 }}>
     {label}
     <input
       value={value}
       onChange={(e) => onChange(e.target.value)}
       placeholder={placeholder}
       style={{
-        width: "100%", boxSizing: "border-box", padding: "10px 12px",
-        fontSize: 15, color: "#2A2118", border: `1.5px solid ${T.line}`,
-        borderRadius: 8, background: "#fff", fontFamily: "inherit",
+        width: "100%", boxSizing: "border-box", height: 50, padding: "0 14px",
+        fontSize: 16, color: T.ink, border: "1.5px solid #DCDCD6",
+        borderRadius: 12, background: "#fff", fontFamily: "inherit",
       }}
     />
   </label>
@@ -158,6 +186,13 @@ const takePhotoWithCapacitor = async () => {
     throw e;
   }
 };
+
+const CameraIcon = (
+  <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+    <path d="M4 8h3l2-3h6l2 3h3v11H4z" />
+    <circle cx="12" cy="13" r="3.5" />
+  </svg>
+);
 
 // MediaCapture — shared across the whole app (stop photos, receipt,
 // debt collection, warehouse counts). Camera icon greys out while uploading.
@@ -195,8 +230,8 @@ export const MediaCapture = ({
 
   return (
     <div>
-      <div style={{ fontSize: 12, color: T.mute, fontWeight: 600, marginBottom: 6 }}>
-        {label} ({photos.length}/{maxPhotos})
+      <div style={{ fontSize: 13, color: "#5E5E58", fontWeight: 700, marginBottom: 8 }}>
+        {label} <span style={{ color: T.mute, fontWeight: 600 }}>({photos.length}/{maxPhotos})</span>
       </div>
 
       {/* Thumbnail strip + camera icon placeholder */}
@@ -205,28 +240,32 @@ export const MediaCapture = ({
           <div key={i} style={{ position: "relative" }}>
             {p.startsWith("pending://") ? (
               <div style={{
-                width: 54, height: 54, borderRadius: 8, border: `1.5px solid ${T.yolk}`,
-                background: "#FFF8E6", display: "flex", flexDirection: "column",
-                alignItems: "center", justifyContent: "center", fontSize: 10, color: T.yolkDark, fontWeight: 700,
+                width: 64, height: 64, borderRadius: 12, border: `1.5px solid ${T.yolk}`,
+                background: T.greenBg, display: "flex", flexDirection: "column", gap: 4,
+                alignItems: "center", justifyContent: "center", fontSize: 10, color: T.yolkDark, fontWeight: 800,
               }}>
-                <div>📸</div>
+                <span className="btn-spin" aria-hidden="true" style={{ margin: 0 }} />
                 <div>Queued</div>
               </div>
             ) : (
               <img
                 src={p}
                 alt={`photo ${i + 1}`}
-                style={{ width: 54, height: 54, objectFit: "cover", borderRadius: 8, border: `1.5px solid ${T.line}` }}
+                style={{ width: 64, height: 64, objectFit: "cover", borderRadius: 12, border: `1.5px solid ${T.line}`, display: "block" }}
               />
             )}
             <button
               onClick={() => onRemovePhoto(i)}
+              aria-label={`Remove photo ${i + 1}`}
               style={{
-                position: "absolute", top: -6, right: -6, width: 20, height: 20,
-                borderRadius: 99, border: "none", background: T.red, color: "#fff",
-                fontSize: 12, fontWeight: 800, cursor: "pointer", lineHeight: "20px", padding: 0,
+                position: "absolute", top: -8, right: -8, width: 26, height: 26,
+                borderRadius: 99, border: "2px solid #fff", background: T.ink, color: "#fff",
+                cursor: "pointer", padding: 0, display: "flex", alignItems: "center", justifyContent: "center",
+                boxShadow: "0 2px 6px rgba(0,0,0,0.2)",
               }}
-            >✕</button>
+            >
+              <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3.2" strokeLinecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18" /></svg>
+            </button>
           </div>
         ))}
 
@@ -234,14 +273,16 @@ export const MediaCapture = ({
         {!atMax && (
           <div
             style={{
-              width: 54, height: 54, borderRadius: 8, border: `2px dashed ${T.line}`,
-              background: "#F0F0EB", fontSize: 22,
+              width: 64, height: 64, borderRadius: 12, border: "1.5px dashed #B9B9B2",
+              background: "#fff", color: T.mute,
               display: "flex", alignItems: "center", justifyContent: "center",
-              opacity: busyPhoto ? 0.15 : 0.5,
+              opacity: busyPhoto ? 0.35 : 1,
               pointerEvents: "none",
               transition: "opacity 0.2s",
             }}
-          >📷</div>
+          >
+            {busyPhoto ? <span className="btn-spin" aria-hidden="true" style={{ margin: 0 }} /> : CameraIcon}
+          </div>
         )}
       </div>
 
@@ -249,15 +290,16 @@ export const MediaCapture = ({
       <button
         onClick={handleTakePhoto}
         disabled={busyPhoto || atMax}
+        className="btn-soft"
         style={{
-          padding: "9px 14px", borderRadius: 8, border: `2px dashed ${T.line}`,
-          background: "#fff", color: T.mute, fontSize: 13, fontWeight: 700,
-          fontFamily: "inherit",
+          minHeight: 46, padding: "0 16px", borderRadius: 12, border: "none",
+          background: T.tan, color: T.ink, fontSize: 14, fontWeight: 800,
+          fontFamily: "inherit", display: "inline-flex", alignItems: "center", gap: 8,
           opacity: (busyPhoto || atMax) ? 0.45 : 1,
           cursor: (busyPhoto || atMax) ? "not-allowed" : "pointer",
         }}
       >
-        {busyPhoto ? "Uploading…" : "📷 Take a photo now"}
+        {busyPhoto ? withSpinner("Uploading…") : <>{CameraIcon} Take a photo now</>}
       </button>
 
       {err && <div style={{ fontSize: 12, color: T.red, fontWeight: 700, marginTop: 6 }}>{err}</div>}
@@ -335,7 +377,7 @@ export const SignaturePad = ({ onCapture, upload }) => {
     <div>
       <canvas
         ref={canvasRef} width={300} height={120}
-        style={{ width: "100%", height: 120, border: `1.5px solid ${T.line}`, borderRadius: 8, background: "#fff", touchAction: "none" }}
+        style={{ width: "100%", height: 130, border: "1.5px solid #DCDCD6", borderRadius: 12, background: "#fff", touchAction: "none", display: "block" }}
         onMouseDown={start} onMouseMove={move} onMouseUp={end} onMouseLeave={end}
         onTouchStart={start} onTouchMove={move} onTouchEnd={end}
       />

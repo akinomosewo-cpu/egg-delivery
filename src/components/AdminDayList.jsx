@@ -10,10 +10,10 @@ const STATUS_LABEL = {
   delivered: "Delivered",
 };
 const STATUS_COLOR = {
-  pending: [T.mute, T.tan],
-  in_transit: [T.yolkDark, T.tan],
-  arrived: [T.yolkDark, T.greenBg],
-  delivered: [T.green, T.greenBg],
+  pending: ["#5E5E58", T.tan],
+  in_transit: ["#3D3D38", "#E9ECE2"],
+  arrived: ["#FFFFFF", T.ink],
+  delivered: ["#2F5E14", T.greenBg],
 };
 
 export default function AdminDayList({ drivers, customers, helpers, deliveries, hiddenDeliveries = [], onHide, onPostpone, onUnhide, onDelete }) {

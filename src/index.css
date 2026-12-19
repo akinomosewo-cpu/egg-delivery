@@ -14,6 +14,90 @@ button {
   outline: none;
 }
 
+input {
+  transition: border-color 0.15s ease, box-shadow 0.15s ease;
+}
+
 input:focus {
   border-color: #111111 !important;
+  box-shadow: 0 0 0 3px rgba(166, 232, 56, 0.45);
+}
+
+/* ---- Buttons: tactile press, hover lift, keyboard focus ring ---- */
+button {
+  transition: transform 0.12s ease, box-shadow 0.15s ease, background-color 0.15s ease,
+    opacity 0.15s ease, filter 0.15s ease;
+  -webkit-user-select: none;
+  user-select: none;
+  touch-action: manipulation;
+}
+
+button:not(:disabled):active {
+  transform: scale(0.97);
+}
+
+button:focus-visible {
+  box-shadow: 0 0 0 3px #111111, 0 0 0 6px rgba(166, 232, 56, 0.7) !important;
+}
+
+/* Raised buttons (Btn primary / green / dark) sit on a small ledge
+   and sink into it when pressed */
+.btn-raised:not(:disabled) {
+  box-shadow: 0 3px 0 var(--ledge, rgba(0, 0, 0, 0.18)), 0 6px 14px rgba(17, 17, 17, 0.08);
+}
+
+.btn-raised:not(:disabled):active {
+  transform: translateY(2px) scale(0.985);
+  box-shadow: 0 1px 0 var(--ledge, rgba(0, 0, 0, 0.18)), 0 2px 6px rgba(17, 17, 17, 0.06);
+}
+
+@media (hover: hover) {
+  .btn-raised:not(:disabled):hover {
+    filter: brightness(1.04);
+  }
+  .btn-soft:not(:disabled):hover {
+    background-color: #E6E9DE !important;
+  }
+  .tap-card:not(:disabled):hover {
+    box-shadow: 0 6px 18px rgba(17, 17, 17, 0.08);
+  }
+}
+
+.tap-card:not(:disabled):active {
+  transform: scale(0.985);
+}
+
+/* Small inline spinner for "Saving…", "Claiming…" etc. */
+.btn-spin {
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  border: 2px solid currentColor;
+  border-right-color: transparent;
+  display: inline-block;
+  vertical-align: -2px;
+  margin-right: 8px;
+  animation: spin 0.7s linear infinite;
+}
+
+@keyframes spin {
+  from { transform: rotate(0deg); }
+  to { transform: rotate(360deg); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  button,
+  input {
+    transition: none;
+  }
+  button:not(:disabled):active,
+  .btn-raised:not(:disabled):active,
+  .tap-card:not(:disabled):active {
+    transform: none;
+  }
+  .btn-spin {
+    animation: none;
+    border-right-color: currentColor;
+    opacity: 0.6;
+  }
 }

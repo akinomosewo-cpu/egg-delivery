@@ -16,6 +16,33 @@ const sizesLine = (d) => {
   return parts.length ? parts.map(([l, v]) => `${l}: ${v}`).join(" · ") : null;
 };
 
+// Egg-shaped status marker used in the route list (replaces the old emoji icons)
+const EGG_STYLE = {
+  delivered: { background: T.yolk, border: `2px solid ${T.yolkDark}` },
+  arrived: { background: "#fff", border: `2px solid ${T.ink}` },
+  in_transit: { background: T.greenBg, border: `2px solid ${T.yolkDark}` },
+  pending: { background: "transparent", border: "2px solid #C9C9C2" },
+};
+const StatusEgg = ({ status, size = 18 }) => (
+  <span
+    aria-hidden="true"
+    style={{
+      display: "inline-block",
+      flex: "none",
+      width: size,
+      height: Math.round(size * 1.3),
+      boxSizing: "border-box",
+      borderRadius: "50% 50% 50% 50% / 60% 60% 40% 40%",
+      ...(EGG_STYLE[status] || EGG_STYLE.pending),
+    }}
+  />
+);
+const ArrowIcon = (
+  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+    <path d="M5 12h14M13 6l6 6-6 6" />
+  </svg>
+);
+
 const STATUS_LABEL = {
   pending: "Not started",
   in_transit: "On the way",
@@ -386,17 +413,17 @@ export default function DriverApp({
         <Btn kind="ghost" small onClick={() => { setClaimingId(null); setPickedHelpers([]); }}>
           ← Back
         </Btn>
-        <div style={{ background: T.card, border: `1.5px solid ${T.line}`, borderRadius: 12, padding: 18 }}>
-          <div style={{ fontWeight: 800, fontSize: 18 }}>{c ? c.name : "…"}</div>
+        <div style={{ background: T.card, border: `1.5px solid ${T.line}`, borderRadius: 16, padding: 18 }}>
+          <div style={{ fontWeight: 900, fontSize: 22, letterSpacing: "-0.02em" }}>{c ? c.name : "…"}</div>
           <div style={{ fontSize: 13, color: T.mute, marginBottom: 4 }}>{c && c.area}</div>
           {c && c.address && <div style={{ fontSize: 12, color: T.mute, marginBottom: 12 }}>📍 {c.address}</div>}
-          <div style={{ background: T.tan, borderRadius: 8, padding: "10px 12px", fontSize: 14, fontWeight: 700, marginBottom: 18 }}>
+          <div style={{ background: T.ink, color: "#fff", borderRadius: 14, padding: "14px 16px", fontSize: 18, fontWeight: 900, marginBottom: 18 }}>
             {fmtQty(claiming.crates_assigned, claiming.eggs_assigned)}
-            {sizesLine(claiming) && <div style={{ fontSize: 12, fontWeight: 600, color: T.mute, marginTop: 4 }}>{sizesLine(claiming)}</div>}
-            {claiming.price_due > 0 && <div style={{ fontSize: 13, fontWeight: 800, color: T.ink, marginTop: 6 }}>Price: ₦{Number(claiming.price_due).toLocaleString("en-NG")}</div>}
+            {sizesLine(claiming) && <div style={{ fontSize: 13, fontWeight: 600, color: "#B9B9B2", marginTop: 4 }}>{sizesLine(claiming)}</div>}
+            {claiming.price_due > 0 && <div style={{ fontSize: 14, fontWeight: 800, color: T.yolk, marginTop: 6 }}>Price: ₦{Number(claiming.price_due).toLocaleString("en-NG")}</div>}
           </div>
 
-          <div style={{ fontSize: 13, fontWeight: 700, marginBottom: 8 }}>
+          <div style={{ fontSize: 15, fontWeight: 800, marginBottom: 10 }}>
             Bringing anyone with you? (up to 2, optional)
           </div>
           {pickableHelpers.length === 0 ? (
@@ -473,10 +500,10 @@ export default function DriverApp({
         <Btn kind="ghost" small onClick={() => setOpenStop(null)}>
           ← Back to route
         </Btn>
-        <div style={{ background: T.card, border: `1.5px solid ${T.line}`, borderRadius: 12, padding: 18 }}>
+        <div style={{ background: T.card, border: `1.5px solid ${T.line}`, borderRadius: 16, padding: 18 }}>
           <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start" }}>
             <div>
-              <div style={{ fontWeight: 800, fontSize: 18 }}>{name}</div>
+              <div style={{ fontWeight: 900, fontSize: 22, letterSpacing: "-0.02em" }}>{name}</div>
               <div style={{ fontSize: 13, color: T.mute, marginBottom: 2 }}>{c && c.area}</div>
               {c && c.address && <div style={{ fontSize: 12, color: T.mute, marginBottom: 6 }}>📍 {c.address}</div>}
             </div>
@@ -488,23 +515,26 @@ export default function DriverApp({
             <div style={{ fontSize: 12, color: T.mute, marginBottom: 6 }}>With {stopHelperNames.join(", ")}</div>
           )}
           {c && c.phone && (
-            <a href={`tel:${c.phone}`} style={{ fontSize: 13, fontWeight: 700, color: T.ink }}>
+            <a href={`tel:${c.phone}`} style={{ fontSize: 15, fontWeight: 800, color: T.ink, display: "inline-flex", alignItems: "center", gap: 8, minHeight: 44 }}>
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M5 4h4l2 5-2.5 1.5a11 11 0 005 5L15 13l5 2v4a2 2 0 01-2 2A16 16 0 013 6a2 2 0 012-2" /></svg>
               Call {c.phone}
             </a>
           )}
           <div
             style={{
-              background: T.tan,
-              borderRadius: 8,
-              padding: "10px 12px",
-              fontSize: 14,
-              fontWeight: 700,
-              margin: "14px 0 16px",
+              background: T.ink,
+              color: "#fff",
+              borderRadius: 14,
+              padding: "14px 16px",
+              fontSize: 18,
+              fontWeight: 900,
+              margin: "12px 0 18px",
             }}
           >
-            Assigned: {fmtQty(stop.crates_assigned, stop.eggs_assigned)}
-            {sizesLine(stop) && <div style={{ fontSize: 12, fontWeight: 600, color: T.mute, marginTop: 4 }}>{sizesLine(stop)}</div>}
-            {stop.price_due > 0 && <div style={{ fontSize: 13, fontWeight: 800, color: T.ink, marginTop: 6 }}>Price: ₦{Number(stop.price_due).toLocaleString("en-NG")}</div>}
+            <div style={{ fontSize: 11, fontWeight: 800, color: T.yolk, textTransform: "uppercase", letterSpacing: "0.06em", marginBottom: 4 }}>Assigned</div>
+            {fmtQty(stop.crates_assigned, stop.eggs_assigned)}
+            {sizesLine(stop) && <div style={{ fontSize: 13, fontWeight: 600, color: "#B9B9B2", marginTop: 4 }}>{sizesLine(stop)}</div>}
+            {stop.price_due > 0 && <div style={{ fontSize: 14, fontWeight: 800, color: T.yolk, marginTop: 6 }}>Price: ₦{Number(stop.price_due).toLocaleString("en-NG")}</div>}
           </div>
 
           {stop.status === "pending" && (
@@ -560,12 +590,12 @@ export default function DriverApp({
             return (
               <>
                 {alreadyDelivered > 0 && (
-                  <div style={{ background: T.tan, borderRadius: 8, padding: "8px 12px", fontSize: 13, fontWeight: 700, marginBottom: 12 }}>
+                  <div style={{ background: T.greenBg, borderRadius: 12, padding: "10px 14px", fontSize: 14, fontWeight: 700, marginBottom: 14 }}>
                     Already dropped off: {alreadyDelivered} of {stop.crates_assigned} crates
                   </div>
                 )}
 
-                <div style={{ fontSize: 13, fontWeight: 700, marginBottom: 8 }}>
+                <div style={{ fontSize: 15, fontWeight: 800, marginBottom: 10 }}>
                   Crates of egg delivered
                   <span style={{ color: T.mute, fontWeight: 600 }}> (max {remaining})</span>
                 </div>
@@ -583,7 +613,7 @@ export default function DriverApp({
                   <NumInput label="Extra delivered" value={extraDelivered} onChange={setExtraDelivered} width={120} decimal fractions />
                 </div>
 
-                <div style={{ fontSize: 13, fontWeight: 700, marginBottom: 8 }}>Empty crate exchange at this stop</div>
+                <div style={{ fontSize: 15, fontWeight: 800, marginBottom: 10 }}>Empty crate exchange at this stop</div>
                 <div style={{ display: "flex", gap: 12, marginBottom: 16, flexWrap: "wrap" }}>
                   <NumInput label="Picked up" value={emptyPickedUp} onChange={setEmptyPickedUp} width={110} />
                   <NumInput label="Left with customer" value={emptyLeft} onChange={setEmptyLeft} width={140} />
@@ -637,7 +667,7 @@ export default function DriverApp({
                     )}
 
                     <div style={{ marginBottom: 18 }}>
-                      <div style={{ fontSize: 13, fontWeight: 700, marginBottom: 8 }}>Customer signature</div>
+                      <div style={{ fontSize: 15, fontWeight: 800, marginBottom: 10 }}>Customer signature</div>
                       {signatureSkipped ? (
                         <div style={{ fontSize: 13, color: T.mute, fontWeight: 600 }}>
                           Skipped — customer not available.{" "}
@@ -671,8 +701,9 @@ export default function DriverApp({
                 )}
 
                 {stopPhotos.some(u => u.startsWith("pending://")) && (
-                  <div style={{ fontSize: 12, color: "#c07000", fontWeight: 700, marginBottom: 8, textAlign: "center" }}>
-                    ⏳ Photo still uploading — please wait before submitting
+                  <div style={{ fontSize: 13, color: "#8A5A00", fontWeight: 800, marginBottom: 10, textAlign: "center", display: "flex", alignItems: "center", justifyContent: "center", gap: 2 }}>
+                    <span className="btn-spin" aria-hidden="true" />
+                    Photo still uploading — please wait before submitting
                   </div>
                 )}
                 <Btn
@@ -802,18 +833,21 @@ export default function DriverApp({
         </div>
       )}
       <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
-        <div style={{ fontWeight: 800, fontSize: 17 }}>{drv ? drv.name : ""}</div>
+        <div style={{ fontWeight: 900, fontSize: 24, letterSpacing: "-0.02em" }}>{drv ? drv.name : ""}</div>
         <Btn kind="ghost" small onClick={() => setDriverId(null)}>
           Switch
         </Btn>
       </div>
 
       {crateIssues.length > 0 && (
-        <div style={{ background: "#FBEAE6", border: `1.5px solid ${T.red}`, borderRadius: 12, padding: "12px 14px" }}>
-          <div style={{ fontWeight: 800, color: T.red, fontSize: 14, marginBottom: 6 }}>⚠ Crates owed / missing</div>
+        <div style={{ background: "#FBEAE6", border: "1.5px solid #E9B3A6", borderRadius: 16, padding: "14px 16px" }}>
+          <div style={{ fontWeight: 800, color: T.red, fontSize: 15, marginBottom: 6, display: "flex", alignItems: "center", gap: 8 }}>
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M12 3l10 18H2z" /><path d="M12 10v4M12 18h.01" /></svg>
+            Crates owed / missing
+          </div>
           {crateIssues.map((c) => (
             <div key={c.customerId} style={{ marginTop: 8 }}>
-              <div style={{ fontSize: 13, color: T.red, fontWeight: 600, marginBottom: 6 }}>
+              <div style={{ fontSize: 14, color: "#9A2F18", fontWeight: 600, marginBottom: 6 }}>
                 {c.name}
                 {c.owed > 0 && ` · ${c.owed} crate${c.owed !== 1 ? "s" : ""} owed back`}
                 {c.backorder > 0 && ` · ${c.backorder} backordered`}
@@ -835,11 +869,11 @@ export default function DriverApp({
 
       {/* Next in queue — shows up to 2 stops, unlocks only when a slot is free */}
       <div>
-        <div style={{ fontSize: 13, fontWeight: 800, color: T.mute, marginBottom: 8 }}>
+        <div style={{ fontSize: 14, fontWeight: 800, color: "#5E5E58", marginBottom: 10 }}>
           {hasActiveStarred ? "⭐ Priority stops" : "Next"} {nextInQueue.length > 0 ? `(${queueSource.length} in queue)` : "delivery"}
         </div>
         {nextInQueue.length === 0 && (
-          <div style={{ textAlign: "center", color: T.mute, fontSize: 14, padding: 20, background: T.card, borderRadius: 12, border: `1.5px solid ${T.line}` }}>
+          <div style={{ textAlign: "center", color: T.mute, fontSize: 14, padding: 20, background: T.card, borderRadius: 16, border: `1.5px solid ${T.line}` }}>
             {pending.length >= MAX_ACTIVE
               ? `Complete a delivery to unlock the next stop.`
               : hasActiveStarred && queueSource.length === 0
@@ -852,35 +886,51 @@ export default function DriverApp({
         <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
           {nextInQueue.map((d, i) => {
             const c = customers.find((x) => x.id === d.customer_id);
+            const first = i === 0;
             return (
               <button
                 key={d.id}
                 onClick={() => setClaimingId(d.id)}
+                className="tap-card"
                 style={{
                   textAlign: "left",
                   display: "flex",
                   justifyContent: "space-between",
                   alignItems: "center",
-                  padding: "14px 16px",
-                  borderRadius: 12,
-                  border: `1.5px dashed ${T.yolkDark}`,
-                  background: "#F5FBE6",
+                  gap: 12,
+                  padding: first ? "18px" : "16px 18px",
+                  borderRadius: 16,
+                  border: first ? "none" : `1.5px solid ${T.line}`,
+                  background: first ? T.ink : T.card,
                   cursor: "pointer",
                   fontFamily: "inherit",
                   width: "100%",
                 }}
               >
-                <div>
-                  <div style={{ fontSize: 11, fontWeight: 700, color: T.yolkDark, marginBottom: 3, textTransform: "uppercase", letterSpacing: "0.04em" }}>
-                    {i === 0 ? "▶ Up next" : "▶ Also available"}
+                <div style={{ minWidth: 0 }}>
+                  <div style={{ fontSize: 11, fontWeight: 800, color: first ? T.yolk : T.yolkDark, marginBottom: 4, textTransform: "uppercase", letterSpacing: "0.06em" }}>
+                    {first ? "Up next" : "Also available"}
                   </div>
-                  <div style={{ fontWeight: 800, fontSize: 15, color: T.ink }}>{c ? c.name : "…"}</div>
-                  <div style={{ fontSize: 13, color: T.mute }}>
+                  <div style={{ fontWeight: 900, fontSize: first ? 20 : 17, color: first ? "#fff" : T.ink }}>{c ? c.name : "…"}</div>
+                  <div style={{ fontSize: 14, color: first ? "#B9B9B2" : T.mute, marginTop: 2 }}>
                     {c && c.area ? `${c.area} · ` : ""}
                     {fmtQty(d.crates_assigned, d.eggs_assigned)}
                   </div>
                 </div>
-                <div style={{ fontWeight: 800, fontSize: 13, color: T.ink }}>Start →</div>
+                <div
+                  style={{
+                    flex: "none",
+                    display: "flex",
+                    alignItems: "center",
+                    gap: 6,
+                    fontWeight: 900,
+                    fontSize: 15,
+                    color: T.ink,
+                    ...(first ? { background: T.yolk, height: 44, padding: "0 16px", borderRadius: 12 } : {}),
+                  }}
+                >
+                  Start{ArrowIcon}
+                </div>
               </button>
             );
           })}
@@ -889,8 +939,15 @@ export default function DriverApp({
 
       {/* My route */}
       <div>
-        <div style={{ fontSize: 13, fontWeight: 800, color: T.mute, marginBottom: 8 }}>
-          My route ({done.length}/{myStops.length})
+        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 10, gap: 10 }}>
+          <div style={{ fontSize: 14, fontWeight: 800, color: "#5E5E58" }}>
+            My route ({done.length}/{myStops.length})
+          </div>
+          {myStops.length > 0 && myStops.length <= 14 && (
+            <div style={{ display: "flex", gap: 4 }}>
+              {myStops.map((d) => <StatusEgg key={d.id} status={d.status} size={13} />)}
+            </div>
+          )}
         </div>
 
 
@@ -910,9 +967,9 @@ export default function DriverApp({
               <div
                 key={d.id}
                 style={{
-                  borderRadius: 12,
-                  border: `1.5px solid ${isDone ? T.green : T.line}`,
-                  background: isDone ? T.greenBg : T.card,
+                  borderRadius: 16,
+                  border: `1.5px solid ${isDone ? "#BFE08A" : T.line}`,
+                  background: isDone ? "#F4FBE6" : T.card,
                   overflow: "hidden",
                 }}
               >
@@ -932,8 +989,8 @@ export default function DriverApp({
                   style={{
                     textAlign: "left",
                     display: "flex",
-                    justifyContent: "space-between",
                     alignItems: "center",
+                    gap: 14,
                     padding: "14px 16px",
                     border: "none",
                     background: "none",
@@ -942,7 +999,8 @@ export default function DriverApp({
                     width: "100%",
                   }}
                 >
-                  <div>
+                  <StatusEgg status={d.status} />
+                  <div style={{ flex: 1, minWidth: 0 }}>
                     <div style={{ fontWeight: 800, fontSize: 15, color: T.ink }}>{c ? c.name : "…"}</div>
                     <div style={{ fontSize: 13, color: T.mute }}>
                       {c && c.area ? `${c.area} · ` : ""}
@@ -951,7 +1009,11 @@ export default function DriverApp({
                       {helperNames.length > 0 && ` · with ${helperNames.join(", ")}`}
                     </div>
                   </div>
-                  <div style={{ fontSize: 22 }}>{isDone ? "✅" : d.status === "arrived" ? "📍" : d.status === "in_transit" ? "🚐" : "○"}</div>
+                  {!isDone && (
+                    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke={T.mute} strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" style={{ flex: "none" }}>
+                      <path d="M9 5l7 7-7 7" />
+                    </svg>
+                  )}
                 </button>
                 {canReturn && (
                   <button
@@ -963,12 +1025,13 @@ export default function DriverApp({
                     }}
                     style={{
                       width: "100%",
-                      padding: "8px 16px",
+                      minHeight: 44,
+                      padding: "0 16px",
                       border: "none",
-                      borderTop: `1px solid ${T.line}`,
-                      background: T.tan,
+                      borderTop: `1px dashed ${T.line}`,
+                      background: "#FAFAF8",
                       color: T.mute,
-                      fontSize: 12,
+                      fontSize: 13,
                       fontWeight: 700,
                       cursor: "pointer",
                       fontFamily: "inherit",
@@ -989,9 +1052,9 @@ export default function DriverApp({
             <div
               style={{
                 background: T.greenBg,
-                border: `1.5px solid ${T.green}`,
-                borderRadius: 12,
-                padding: 16,
+                border: "1.5px solid #BFE08A",
+                borderRadius: 16,
+                padding: 18,
                 textAlign: "center",
                 marginTop: 10,
               }}
