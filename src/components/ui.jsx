@@ -1,5 +1,6 @@
 import { useRef, useState, useEffect, forwardRef, useImperativeHandle } from "react";
 import { Camera, CameraResultType, CameraSource } from "@capacitor/camera";
+import InAppCamera, { canUseInAppCamera } from "./InAppCamera";
 
 export const T = {
   ink: "#111111",
@@ -166,7 +167,8 @@ export const TextInput = ({ label, value, onChange, placeholder }) => (
   </label>
 );
 
-// Opens the native Android camera via the Capacitor Camera plugin.
+// Opens the phone's own camera app. Used on iPhone, and as a fallback when the
+// camera inside the app (InAppCamera) can't start.
 // capture="environment" on a file input is ignored inside Capacitor's WebView,
 // so this is the only reliable way to go straight to the camera.
 const takePhotoWithCapacitor = async () => {
@@ -212,12 +214,26 @@ export const MediaCapture = ({
   const [previews, setPreviews] = useState({}); // photos waiting on this device have no web link yet
   const atMax = photos.length >= maxPhotos;
 
-  const handleTakePhoto = async () => {
+  const [cameraOpen, setCameraOpen] = useState(false);
+
+  const handleTakePhoto = () => {
     if (busyPhoto || atMax) return;
-    setBusyPhoto(true);
     setErr(null);
+    if (canUseInAppCamera()) setCameraOpen(true);
+    else savePhoto(takePhotoWithCapacitor);
+  };
+
+  const handleCameraFail = (e) => {
+    setCameraOpen(false);
+    if (e && (e.name === "NotAllowedError" || e.name === "SecurityError")) {
+      setErr("Camera is turned off for this app. Turn it on in the tablet's settings: Apps, this app, Permissions, Camera.");
+    } else savePhoto(takePhotoWithCapacitor);
+  };
+
+  const savePhoto = async (getFile) => {
+    setBusyPhoto(true);
     try {
-      const file = await takePhotoWithCapacitor();
+      const file = await getFile();
       if (!file) return; // cancelled
       const url = await upload(file);
       if (url.startsWith("pending://")) setPreviews((p) => ({ ...p, [url]: URL.createObjectURL(file) }));
@@ -288,7 +304,15 @@ export const MediaCapture = ({
         )}
       </div>
 
-      {/* Take photo — Capacitor Camera plugin, no file picker */}
+      {cameraOpen && (
+        <InAppCamera
+          onPhoto={(file) => { setCameraOpen(false); savePhoto(async () => file); }}
+          onCancel={() => setCameraOpen(false)}
+          onFail={handleCameraFail}
+        />
+      )}
+
+      {/* Take photo */}
       <button
         onClick={handleTakePhoto}
         disabled={busyPhoto || atMax}

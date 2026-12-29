@@ -20,7 +20,7 @@ export default function ReceiptStep({ stop, onSave, onPass }) {
   useEffect(() => { warmUpReader(); }, []);
 
   const upload = async (file) => {
-    const reading = readReceipt(file, { deliveryId: stop.id, due }); // starts while the photo saves
+    const reading = readReceipt(file, { due }); // starts while the photo saves
     const url = await uploadPhoto(file);
     readings.current.set(url, reading);
     return url;
@@ -42,7 +42,7 @@ export default function ReceiptStep({ stop, onSave, onPass }) {
       const reading = await combinedReading();
       const verdict = judgeReceipt({ due, typed, reading });
       const record = { photos, paid: verdict.paid, source: reading ? reading.source : null, ok: verdict.ok, detail: verdict.detail, due, at: new Date().toISOString() };
-      if (!verdict.retake) await onSave(record);
+      await onSave(record);
       if (verdict.ok) onPass(record);
       else setProblem({ ...verdict, record });
     } finally {
@@ -64,7 +64,6 @@ export default function ReceiptStep({ stop, onSave, onPass }) {
   const tryAgain = () => {
     setProblem(null);
     setTyped("");
-    if (problem.retake) setPhotos([]);
   };
 
   if (problem) {
@@ -76,11 +75,9 @@ export default function ReceiptStep({ stop, onSave, onPass }) {
         </div>
         {due > 0 && <div style={{ fontSize: 15, fontWeight: 700, color: "#7A2A18" }}>Price for this stop: {naira(due)}</div>}
         <Btn full onClick={tryAgain} disabled={checking}>Check the receipt again</Btn>
-        {!problem.retake && (
-          <Btn full kind="ghost" onClick={goAhead} disabled={checking}>
-            {checking ? "Saving…" : "Boss said go ahead"}
-          </Btn>
-        )}
+        <Btn full kind="ghost" onClick={goAhead} disabled={checking}>
+          {checking ? "Saving…" : "Boss said go ahead"}
+        </Btn>
       </div>
     );
   }

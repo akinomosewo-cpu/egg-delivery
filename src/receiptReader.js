@@ -1,15 +1,15 @@
-// Reads the amount off a receipt photo.
-//   With signal:    AI on the server (api/read-receipt.js)
-//   Without signal: text reading on the device itself, using files that ship
-//                   inside the app (public/ocr) — no internet needed at all.
+// Reads the amount off a receipt photo, entirely on this device. No internet,
+// no key and no cost.
+//   Installed app: Google ML Kit. Its reader ships inside the app.
+//   Website, or if ML Kit fails: the backup reader in public/ocr.
 // Never throws and never hangs: worst case it answers { amount: null } and the
 // amount the driver typed is used on its own.
-import { parseReceiptText } from "./receiptCheck";
+import { registerPlugin } from "@capacitor/core";
+import { parseReceiptText, parseReceiptStatus } from "./receiptCheck";
 
-const NOTHING = { amount: null, source: null, isReceipt: true, status: "unknown" };
-
-const isNative = () => !!(window.Capacitor && window.Capacitor.isNativePlatform && window.Capacitor.isNativePlatform());
-const API_BASE = import.meta.env.VITE_API_BASE || (isNative() ? "https://egg-delivery-nu.vercel.app" : "");
+const NOTHING = { amount: null, source: null, status: "unknown" };
+const TextRecognition = registerPlugin("TextRecognition");
+const hasMLKit = () => !!(window.Capacitor && window.Capacitor.isNativePlatform && window.Capacitor.isNativePlatform() && window.Capacitor.isPluginAvailable("TextRecognition"));
 
 const deadline = (promise, ms) =>
   Promise.race([promise, new Promise((_, rej) => setTimeout(() => rej(new Error("timed out")), ms))]);
@@ -31,23 +31,32 @@ async function toCanvas(blob, maxSide) {
   }
 }
 
-export async function readWithAI(blob, deliveryId) {
-  const canvas = await toCanvas(blob, 1400);
-  const image = canvas.toDataURL("image/jpeg", 0.8).split(",")[1];
-  const ctrl = new AbortController();
-  const timer = setTimeout(() => ctrl.abort(), 15000);
+// ML Kit returns text in blocks, so a label and its amount on the same row can
+// come back far apart. Put pieces at the same height back on one line.
+export function rowsFromBlocks(result) {
+  const lines = (result.blocks || []).flatMap((b) => b.lines || []).filter((l) => l.text && l.boundingBox);
+  if (!lines.length) return result.text || "";
+  const items = lines
+    .map((l) => ({ text: l.text, left: l.boundingBox.left, mid: (l.boundingBox.top + l.boundingBox.bottom) / 2, h: l.boundingBox.bottom - l.boundingBox.top }))
+    .sort((a, b) => a.mid - b.mid);
+  const rows = [];
+  for (const it of items) {
+    const row = rows[rows.length - 1];
+    if (row && Math.abs(row[0].mid - it.mid) < Math.min(row[0].h, it.h) * 0.6) row.push(it);
+    else rows.push([it]);
+  }
+  return rows.map((r) => r.sort((a, b) => a.left - b.left).map((i) => i.text).join("  ")).join("\n");
+}
+
+async function textFromMLKit(blob) {
+  const { Filesystem, Directory } = await import("@capacitor/filesystem");
+  const canvas = await toCanvas(blob, 2000);
+  const path = `receipt_${Date.now()}.jpg`;
+  const { uri } = await Filesystem.writeFile({ path, data: canvas.toDataURL("image/jpeg", 0.92).split(",")[1], directory: Directory.Cache });
   try {
-    const res = await fetch(`${API_BASE}/api/read-receipt`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json", apikey: import.meta.env.VITE_SUPABASE_ANON_KEY },
-      body: JSON.stringify({ image, deliveryId }),
-      signal: ctrl.signal,
-    });
-    if (!res.ok) throw new Error(`AI reader answered ${res.status}`);
-    const out = await res.json();
-    return { amount: out.amount || null, source: "ai", isReceipt: out.isReceipt !== false, status: out.status || "unknown" };
+    return rowsFromBlocks(await TextRecognition.processImage({ path: uri, script: "LATIN" }));
   } finally {
-    clearTimeout(timer);
+    Filesystem.deleteFile({ path, directory: Directory.Cache }).catch(() => {});
   }
 }
 
@@ -74,23 +83,24 @@ function getWorker() {
   return workerPromise;
 }
 
-// Loads the on-device reader ahead of time so the first receipt is quick
-export function warmUpReader() {
-  getWorker().catch((e) => console.warn("On-device reader not available:", e && e.message));
-}
-
-export async function readOnDevice(blob, due) {
+async function textFromBackup(blob) {
   const worker = await deadline(getWorker(), 25000);
-  const canvas = await toCanvas(blob, 1600);
-  const { data } = await deadline(worker.recognize(canvas), 25000);
-  return { ...NOTHING, amount: parseReceiptText(data.text, due), source: "device" };
+  const { data } = await deadline(worker.recognize(await toCanvas(blob, 1600)), 25000);
+  return data.text;
 }
 
-export async function readReceipt(blob, { deliveryId, due }) {
-  if (navigator.onLine) {
-    try { return await readWithAI(blob, deliveryId); }
-    catch (e) { console.warn("AI reading unavailable, reading on device:", e.message); }
+// Loads the backup reader ahead of time where it's the main one (the website)
+export function warmUpReader() {
+  if (!hasMLKit()) getWorker().catch((e) => console.warn("On-device reader not available:", e && e.message));
+}
+
+const understand = (text, due, source) => ({ amount: parseReceiptText(text, due), status: parseReceiptStatus(text), source });
+
+export async function readReceipt(blob, { due }) {
+  if (hasMLKit()) {
+    try { return understand(await deadline(textFromMLKit(blob), 15000), due, "mlkit"); }
+    catch (e) { console.warn("ML Kit failed, using the backup reader:", e && e.message); }
   }
-  try { return await readOnDevice(blob, due); }
-  catch (e) { console.warn("On-device reading failed:", e && e.message); return NOTHING; }
+  try { return understand(await textFromBackup(blob), due, "backup"); }
+  catch (e) { console.warn("Backup reader failed:", e && e.message); return NOTHING; }
 }

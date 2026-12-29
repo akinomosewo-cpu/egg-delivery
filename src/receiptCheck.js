@@ -45,20 +45,26 @@ export function parseReceiptText(text, due = 0) {
   return likely[0].value;
 }
 
+// "failed" / "pending" only when the receipt says so and doesn't also say it worked
+export function parseReceiptStatus(text) {
+  const t = String(text || "");
+  if (/success|completed/i.test(t) && !/unsuccessful|not successful/i.test(t)) return "successful";
+  if (/\b(failed|reversed|declined|unsuccessful|not successful)\b/i.test(t)) return "failed";
+  if (/\b(pending|processing)\b/i.test(t)) return "pending";
+  return "unknown";
+}
+
 const gap = (paid, due) => `${naira(Math.abs(paid - due))} ${paid < due ? "short" : "too much"}`;
 
 // Compares what the driver typed and what was read off the photo to the price.
 //   typed — number the driver entered
-//   reading — { amount, source: "ai" | "device" | null, isReceipt, status }
+//   reading — { amount, status, source: "mlkit" | "backup" | null }
 export function judgeReceipt({ due, typed, reading }) {
   const price = Math.round(Number(due || 0));
   const said = Math.round(Number(typed || 0));
   const read = reading && reading.amount ? Math.round(reading.amount) : null;
   const stop = "Don't offload yet. Call the boss.";
 
-  if (reading && reading.source === "ai" && reading.isReceipt === false) {
-    return { ok: false, paid: said, headline: "This photo doesn't look like a receipt.", action: "Take the photo again.", retake: true, detail: `Photo doesn't look like a receipt. Driver typed ${naira(said)}, price is ${naira(price)}.` };
-  }
   if (reading && (reading.status === "failed" || reading.status === "pending")) {
     return { ok: false, paid: 0, headline: `This transfer is ${reading.status}, not completed.`, action: stop, detail: `Receipt says the transfer is ${reading.status}. Price is ${naira(price)}.` };
   }

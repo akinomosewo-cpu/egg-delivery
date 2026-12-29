@@ -2,8 +2,6 @@ import { useEffect, useState, useCallback, useRef } from "react";
 import { supabase, today, logEvent, requestNotificationPermission, notify } from "./supabase";
 import { queueAction, getQueuedActions, removeQueuedAction, queueCount, looksOffline, getPendingPhotos, removePendingPhoto, isPendingUrl, hasPendingPhoto, saveSnapshot, loadSnapshot } from "./offlineQueue";
 import { tagAsAdmin } from "./notifications";
-import { judgeReceipt } from "./receiptCheck";
-import { readWithAI } from "./receiptReader";
 import { T } from "./components/ui";
 import AdminPlan from "./components/AdminPlan";
 import AdminDashboard from "./components/AdminDashboard";
@@ -298,7 +296,7 @@ export default function App() {
             const [id, check, ctx] = item.args;
             const photos = fixList(check.photos);
             if (notReady) { blocked.add(deliveryId); continue; }
-            await withTimeout(runReceiptCheck(id, { ...check, photos }, ctx, true), 45000);
+            await withTimeout(runReceiptCheck(id, { ...check, photos }, ctx), 20000);
           } else if (simple[item.actionName]) {
             const a = item.args.map(fix);
             if (notReady) continue;
@@ -542,7 +540,7 @@ export default function App() {
   // ---- Receipt check ----
   // Saves what the receipt said and logs it. A mismatch event is what alerts
   // the admins. Safe to run twice: the same event is never logged again.
-  const runReceiptCheck = async (id, check, ctx, late = false) => {
+  const runReceiptCheck = async (id, check, ctx) => {
     const log = async (event_type, detail) => {
       const { data: seen, error } = await supabase.from("delivery_events").select("id").eq("delivery_id", id).eq("event_type", event_type).eq("detail", detail).limit(1);
       if (error) throw error;
@@ -557,21 +555,6 @@ export default function App() {
     await save({ receipt_url: check.photos[0] || null, payment_collected: check.paid || 0 });
     if (check.override) return log("receipt_override", check.detail);
     await log(check.ok ? "receipt_ok" : "receipt_mismatch", check.detail);
-
-    // Checked offline? Have the AI look at the photo now there's signal.
-    if (late && check.ok && check.source !== "ai" && check.photos.length === 1) {
-      let again = null;
-      try {
-        const res = await fetch(check.photos[0]);
-        again = judgeReceipt({ due: check.due, typed: check.paid, reading: await readWithAI(await res.blob(), id) });
-      } catch (e) {
-        console.warn("Late AI check skipped:", e.message);
-      }
-      if (again && !again.ok) {
-        await save({ payment_collected: again.paid || 0 });
-        await log("receipt_mismatch", again.detail);
-      }
-    }
   };
 
   const saveReceiptCheck = async (id, check, ctx) => {
