@@ -1,6 +1,9 @@
 import { useEffect, useState, useCallback, useRef } from "react";
 import { supabase, today, logEvent, requestNotificationPermission, notify } from "./supabase";
-import { queueAction, getQueuedActions, removeQueuedAction, queueCount, looksOffline, getPendingPhotos, removePendingPhoto, isPendingUrl } from "./offlineQueue";
+import { queueAction, getQueuedActions, removeQueuedAction, queueCount, looksOffline, getPendingPhotos, removePendingPhoto, isPendingUrl, hasPendingPhoto, saveSnapshot, loadSnapshot } from "./offlineQueue";
+import { tagAsAdmin } from "./notifications";
+import { judgeReceipt } from "./receiptCheck";
+import { readWithAI } from "./receiptReader";
 import { T } from "./components/ui";
 import AdminPlan from "./components/AdminPlan";
 import AdminDashboard from "./components/AdminDashboard";
@@ -16,6 +19,7 @@ import AdminCalendar from "./components/AdminCalendar";
 import AdminWarehouseAttendance from "./components/AdminWarehouseAttendance";
 import AdminReceipts from "./components/AdminReceipts";
 import DriverApp from "./components/DriverApp";
+import ReceiptAlerts from "./components/ReceiptAlerts";
 
 const ADMIN_PIN = "1003"; // change this to change the admin password
 
@@ -56,6 +60,19 @@ async function withQueuedChanges(rows) {
   return rows.map((r) => byId.get(r.id));
 }
 
+// Same idea for crates owed: what was collected offline comes off the list
+// straight away, so nobody collects (or records) the same crates twice.
+async function withQueuedCollections(rows, actionName, field) {
+  let items = [];
+  try { items = await getQueuedActions(); } catch { return rows; }
+  const taken = {};
+  for (const it of items) {
+    if (it.actionName === actionName) taken[it.args[0]] = (taken[it.args[0]] || 0) + Number(it.args[2] || 0);
+  }
+  if (!Object.keys(taken).length) return rows;
+  return rows.map((r) => (taken[r.id] ? { ...r, [field]: Math.max(0, Number(r[field] || 0) - taken[r.id]) } : r));
+}
+
 export default function App() {
   const [device, setDevice] = useState("driver"); // driver-first: workers open this most
   const [adminTab, setAdminTab] = useState("plan");
@@ -82,6 +99,28 @@ export default function App() {
   const [pendingSync, setPendingSync] = useState(0);
   const [error, setError] = useState(null);
 
+  // Puts one full set of server data on screen (fresh, or the saved copy)
+  const showData = useCallback(async (s) => {
+    setDrivers(s.drivers);
+    setCustomers(s.customers);
+    setHelpers(s.helpers);
+    setDeliveries(await withQueuedChanges(s.deliveries));
+    setHiddenDeliveries(s.hidden);
+    setCrateReturns(s.returns);
+    setEvents(s.events);
+    setOpenDebts((await withQueuedCollections(s.debts, "collectMissingCrates", "missing_crates")).filter((d) => d.missing_crates > 0));
+    setDriverLocations(s.locations);
+    setStockEntries(s.stock);
+    setAllDeliveriesForStock(await withQueuedCollections(s.all, "collectEmptyCrates", "empty_crates_left"));
+    const queued = (await getQueuedActions().catch(() => []))
+      .filter((q) => q.actionName === "addStockCount")
+      .map((q) => ({ id: q.id, driver_id: q.args[0], count_type: q.args[1], amount_small: q.args[2], amount_medium: q.args[3], amount_large: q.args[4], work_date: new Date(q.createdAt).toLocaleDateString("en-CA"), created_at: new Date(q.createdAt).toISOString() }));
+    setStockCounts([...queued, ...s.counts]);
+    setCustomerPayments(s.payments);
+  }, []);
+  const lastData = useRef(null);   // newest server data we've had
+  const lastSaved = useRef(0);
+
   // ---- Load everything for today ----
   const loadAll = useCallback(async () => {
     try {
@@ -96,35 +135,48 @@ export default function App() {
         supabase.from("deliveries").select("*").gt("missing_crates", 0).eq("missing_crates_resolved", false).order("delivery_date"),
         supabase.from("driver_locations").select("*"),
         supabase.from("stock_entries").select("*"),
-        supabase.from("deliveries").select("customer_id, crates_assigned, price_due, payment_collected, missing_crates, missing_crates_resolved, backorder_crates, empty_crates_left, delivery_date"), // all-time — used for stock math and customer balances
+        supabase.from("deliveries").select("id, driver_id, customer_id, crates_assigned, price_due, payment_collected, missing_crates, missing_crates_resolved, backorder_crates, empty_crates_left, delivery_date"), // all-time — used for stock math and customer balances
         supabase.from("stock_counts").select("*").order("created_at", { ascending: false }).limit(50),
         supabase.from("customer_payments").select("*").order("created_at", { ascending: false }),
       ]);
       const firstError = drv.error || cus.error || hlp.error || del.error || hiddenDel.error || ret.error || evt.error || debts.error || locs.error || stock.error || allDel.error || counts.error || payments.error;
       if (firstError) throw firstError;
-      setDrivers(drv.data);
-      setCustomers(cus.data);
-      setHelpers(hlp.data);
-      setDeliveries(await withQueuedChanges(del.data));
-      setHiddenDeliveries(hiddenDel.data || []);
-      setCrateReturns(ret.data);
-      setEvents(evt.data);
-      setOpenDebts(debts.data);
-      setDriverLocations(locs.data);
-      setStockEntries(stock.data);
-      setAllDeliveriesForStock(allDel.data);
-      setStockCounts(counts.data);
-      setCustomerPayments(payments.data);
+      const data = {
+        date: today(), drivers: drv.data, customers: cus.data, helpers: hlp.data, deliveries: del.data,
+        hidden: hiddenDel.data || [], returns: ret.data, events: evt.data, debts: debts.data, locations: locs.data,
+        stock: stock.data, all: allDel.data, counts: counts.data, payments: payments.data,
+      };
+      lastData.current = data;
+      await showData(data);
+      if (Date.now() - lastSaved.current > 15000) {
+        lastSaved.current = Date.now();
+        saveSnapshot(data).catch((e) => console.warn("Could not save offline copy:", e && e.message));
+      }
       setError(null);
       setIsOnline(true); // a successful fetch is proof of connectivity — more reliable than WebView's online/offline events
     } catch (e) {
       console.error(e);
-      if (looksOffline(e)) setIsOnline(false);
-      else setError(e.message || "Could not load data");
+      if (looksOffline(e)) {
+        setIsOnline(false);
+        if (lastData.current) await showData(lastData.current); // keep offline work showing on top
+      } else setError(e.message || "Could not load data");
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [showData]);
+
+  // Show the saved copy right away on opening — with no signal it's all there is
+  useEffect(() => {
+    loadSnapshot()
+      .then(async (saved) => {
+        if (!saved || lastData.current) return;
+        if (saved.date !== today()) saved = { ...saved, deliveries: [], returns: [], hidden: [] };
+        lastData.current = saved;
+        await showData(saved);
+        setLoading(false);
+      })
+      .catch((e) => console.warn("No offline copy:", e && e.message));
+  }, [showData]);
 
   // ---- Realtime: any change re-syncs everyone, and pings the admin on new deliveries ----
   useEffect(() => {
@@ -141,6 +193,7 @@ export default function App() {
         loadAll();
         const row = payload.new;
         if (row.event_type === "delivered") notify("Delivery complete", "A driver just marked a stop delivered.");
+        if (row.event_type === "receipt_mismatch") notify("Wrong payment", row.detail || "A receipt doesn't match the price.");
         if (row.event_type === "crates_submitted") notify("Crates submitted", "A driver sent in their crate count.");
       })
       .subscribe();
@@ -207,6 +260,12 @@ export default function App() {
       };
       const fixList = (urls) => (Array.isArray(urls) ? urls.map(fix).filter(Boolean) : urls);
 
+      const simple = {
+        collectMissingCrates: runCollectMissingCrates,
+        collectEmptyCrates: runCollectEmptyCrates,
+        addStockCount: runAddStockCount,
+      };
+
       // Step 2: replay queued actions in the order they happened
       let items = [];
       try { items = await getQueuedActions(); } catch { return; }
@@ -235,6 +294,15 @@ export default function App() {
             a[12] = fixList(a[12]); // all receipt photos
             if (notReady) { blocked.add(deliveryId); continue; } // photos still uploading — this delivery waits, others carry on
             await withTimeout(runMarkDelivered(...a), 20000);
+          } else if (item.actionName === "receiptCheck") {
+            const [id, check, ctx] = item.args;
+            const photos = fixList(check.photos);
+            if (notReady) { blocked.add(deliveryId); continue; }
+            await withTimeout(runReceiptCheck(id, { ...check, photos }, ctx, true), 45000);
+          } else if (simple[item.actionName]) {
+            const a = item.args.map(fix);
+            if (notReady) continue;
+            await withTimeout(simple[item.actionName](...a), 20000);
           }
           await removeQueuedAction(item.id);
         } catch (e) {
@@ -265,12 +333,14 @@ export default function App() {
     const goOffline = () => setIsOnline(false);
     window.addEventListener("online", goOnline);
     window.addEventListener("offline", goOffline);
+    window.addEventListener("server-unreachable", goOffline);
     queueCount().then(setPendingSync);
     processQueue();
     const interval = setInterval(processQueue, 15000);
     return () => {
       window.removeEventListener("online", goOnline);
       window.removeEventListener("offline", goOffline);
+      window.removeEventListener("server-unreachable", goOffline);
       clearInterval(interval);
     };
   }, [processQueue]);
@@ -286,7 +356,10 @@ export default function App() {
     setTimeout(() => setSyncing(false), 400);
   };
 
-  const unlockAdmin = () => setAdminUnlocked(true);
+  const unlockAdmin = () => {
+    setAdminUnlocked(true);
+    tagAsAdmin(); // registers this phone for admin alerts
+  };
 
   const lockAdmin = () => setAdminUnlocked(false);
 
@@ -346,7 +419,7 @@ export default function App() {
   const postponeDelivery = async (id) => {
     const tomorrow = new Date();
     tomorrow.setDate(tomorrow.getDate() + 1);
-    const tomorrowStr = tomorrow.toISOString().slice(0, 10);
+    const tomorrowStr = tomorrow.toLocaleDateString("en-CA");
     const { error } = await supabase.from("deliveries").update({ hidden_until: tomorrowStr, delivery_date: tomorrowStr }).eq("id", id);
     if (error) alert("Could not postpone: " + error.message);
     else loadAll();
@@ -448,6 +521,70 @@ export default function App() {
     loadAll();
   };
 
+  // Tries the server; with no signal (or a photo still waiting on the device)
+  // it saves the action on this device to send later. Returns true if sent.
+  const sendOrQueue = async (actionName, run, args) => {
+    try {
+      if (!navigator.onLine || hasPendingPhoto(args)) throw new Error("offline");
+      await withTimeout(run(...args), 20000);
+      loadAll();
+      return true;
+    } catch (e) {
+      if (!looksOffline(e)) throw e;
+      await queueAction(actionName, args);
+      setPendingSync(await queueCount());
+      if (lastData.current) await showData(lastData.current);
+      if (navigator.onLine) processQueue();
+      return false;
+    }
+  };
+
+  // ---- Receipt check ----
+  // Saves what the receipt said and logs it. A mismatch event is what alerts
+  // the admins. Safe to run twice: the same event is never logged again.
+  const runReceiptCheck = async (id, check, ctx, late = false) => {
+    const log = async (event_type, detail) => {
+      const { data: seen, error } = await supabase.from("delivery_events").select("id").eq("delivery_id", id).eq("event_type", event_type).eq("detail", detail).limit(1);
+      if (error) throw error;
+      if (seen && seen.length) return;
+      const { error: e2 } = await supabase.from("delivery_events").insert({ driver_id: ctx.driver_id, customer_id: ctx.customer_id, delivery_id: id, event_type, detail, event_date: today() });
+      if (e2) throw e2;
+    };
+    const save = async (row) => {
+      const { error } = await supabase.from("deliveries").update(row).eq("id", id);
+      if (error) throw error;
+    };
+    await save({ receipt_url: check.photos[0] || null, payment_collected: check.paid || 0 });
+    if (check.override) return log("receipt_override", check.detail);
+    await log(check.ok ? "receipt_ok" : "receipt_mismatch", check.detail);
+
+    // Checked offline? Have the AI look at the photo now there's signal.
+    if (late && check.ok && check.source !== "ai" && check.photos.length === 1) {
+      let again = null;
+      try {
+        const res = await fetch(check.photos[0]);
+        again = judgeReceipt({ due: check.due, typed: check.paid, reading: await readWithAI(await res.blob(), id) });
+      } catch (e) {
+        console.warn("Late AI check skipped:", e.message);
+      }
+      if (again && !again.ok) {
+        await save({ payment_collected: again.paid || 0 });
+        await log("receipt_mismatch", again.detail);
+      }
+    }
+  };
+
+  const saveReceiptCheck = async (id, check, ctx) => {
+    try {
+      await sendOrQueue("receiptCheck", runReceiptCheck, [id, check, ctx]);
+    } catch (e) {
+      // Never lose a receipt over a server error — keep it and retry
+      console.warn("Receipt check not saved yet:", e.message);
+      await queueAction("receiptCheck", [id, check, ctx]);
+      setPendingSync(await queueCount());
+    }
+  };
+
   // ---- Partial drop-off ----
   // Sends to the server; throws on any failure (used by live AND replay).
   const runSubmitPartial = async (id, addedCrates, newPhotos, crateExchange, ctx) => {
@@ -484,13 +621,14 @@ export default function App() {
   const submitPartialDelivery = async (id, addedCrates, newPhotos, crateExchange, ctx) => {
     const opCtx = { ...ctx, opId: ctx.opId || `p-${Date.now()}-${Math.random().toString(36).slice(2, 8)}` };
     try {
-      if (!navigator.onLine) throw new Error("offline");
+      if (!navigator.onLine || hasPendingPhoto(newPhotos)) throw new Error("offline");
       await withTimeout(runSubmitPartial(id, addedCrates, newPhotos, crateExchange, opCtx), 20000);
       loadAll();
     } catch (e) {
       // No signal — save on the device, show it as done, sync later
       await queueAction("submitPartialDelivery", [id, addedCrates, newPhotos, crateExchange, opCtx]);
       setPendingSync(await queueCount());
+      if (navigator.onLine) processQueue();
       setDeliveries((prev) => prev.map((d) => d.id === id ? {
         ...d, status: "arrived",
         crates_delivered: (d.crates_delivered || 0) + Number(addedCrates || 0),
@@ -506,7 +644,7 @@ export default function App() {
   const runMarkDelivered = async (id, addedCrates, photoUrls, videoUrl, missingEggs, missingCrates, signatureUrl, sizes, payment, receiptUrl, crateExchange, ctx, receiptUrls) => {
     const { data: cur, error: e1 } = await supabase
       .from("deliveries")
-      .select("status, crates_delivered, photo_urls, backorder_crates, empty_crates_picked_up, extra_delivered")
+      .select("status, crates_delivered, photo_urls, backorder_crates, empty_crates_picked_up, extra_delivered, payment_collected, receipt_url")
       .eq("id", id).single();
     if (e1 && e1.code === "PGRST116") return; // delivery was deleted — nothing to save
     if (e1) throw e1;
@@ -529,8 +667,8 @@ export default function App() {
       backorder_crates: (cur.backorder_crates || 0) + Number(crateExchange?.backorder || 0),
       empty_crates_picked_up: (cur.empty_crates_picked_up || 0) + Number(crateExchange?.emptyPickedUp || 0),
       empty_crates_left: Number(crateExchange?.emptyLeft || 0),
-      payment_collected: payment || 0,
-      receipt_url: receiptUrl || (receiptUrls && receiptUrls[0]) || null,
+      payment_collected: Number(cur.payment_collected) || payment || 0, // the receipt check already saved it
+      receipt_url: receiptUrl || (receiptUrls && receiptUrls[0]) || cur.receipt_url || null,
       delivered_at: new Date().toISOString(),
     };
     if (Array.isArray(receiptUrls) && receiptUrls.length) row.receipt_urls = receiptUrls;
@@ -547,13 +685,14 @@ export default function App() {
   const markDelivered = async (...args) => {
     const [id, addedCrates, photoUrls] = args;
     try {
-      if (!navigator.onLine) throw new Error("offline");
+      if (!navigator.onLine || hasPendingPhoto(args)) throw new Error("offline");
       await withTimeout(runMarkDelivered(...args), 20000);
       loadAll();
     } catch (e) {
       // No signal — save on the device, show it as delivered, sync later
       await queueAction("markDelivered", args);
       setPendingSync(await queueCount());
+      if (navigator.onLine) processQueue();
       setDeliveries((prev) => prev.map((d) => d.id === id ? {
         ...d, status: "delivered",
         crates_delivered: (d.crates_delivered || 0) + Number(addedCrates || 0),
@@ -624,7 +763,12 @@ export default function App() {
   // A driver's warehouse count — morning (start of shift) or evening (end of
   // shift), split by egg size. Just a reference reading, doesn't feed into
   // the stock math itself. Shared once-per-type-per-day across all drivers.
-  const addStockCount = async (driverId, countType, small, medium, large, photoUrl, videoUrl) => {
+  const runAddStockCount = async (driverId, countType, small, medium, large, photoUrl, videoUrl) => {
+    if (photoUrl) {
+      const { data: seen, error: se } = await supabase.from("stock_counts").select("id").eq("photo_url", photoUrl).limit(1);
+      if (se) throw se;
+      if (seen && seen.length) return; // already saved by an earlier try
+    }
     const { error } = await supabase.from("stock_counts").insert({
       driver_id: driverId,
       count_type: countType,
@@ -634,9 +778,10 @@ export default function App() {
       photo_url: photoUrl || null,
       video_url: videoUrl || null,
     });
-    if (error) alert("Could not save: " + error.message);
-    else loadAll();
+    if (error) throw error;
   };
+  const addStockCount = (...args) =>
+    sendOrQueue("addStockCount", runAddStockCount, args).catch((e) => alert("Could not save: " + e.message));
 
   const addHelper = async (name) => {
     const { error } = await supabase.from("helpers").insert({ name });
@@ -667,19 +812,18 @@ export default function App() {
   };
 
   // Driver-facing collection: requires a photo, supports partial (some crates now, rest still owed)
-  const collectMissingCrates = async (deliveryId, driverId, amountCollected, photoUrl) => {
+  const runCollectMissingCrates = async (deliveryId, driverId, amountCollected, photoUrl) => {
     const { data: cur, error: e1 } = await supabase
       .from("deliveries")
       .select("missing_crates, missing_crates_photos")
       .eq("id", deliveryId)
       .single();
-    if (e1) {
-      alert("Could not save: " + e1.message);
-      return;
-    }
+    if (e1 && e1.code === "PGRST116") return; // delivery was deleted — nothing to save
+    if (e1) throw e1;
     const remaining = Math.max(0, (cur.missing_crates || 0) - Number(amountCollected || 0));
     const resolved = remaining <= 0;
-    const mergedPhotos = [...(cur.missing_crates_photos || []), photoUrl];
+    if (photoUrl && (cur.missing_crates_photos || []).includes(photoUrl)) return; // already saved by an earlier try
+    const mergedPhotos = [...(cur.missing_crates_photos || []), photoUrl].filter(Boolean);
     const { error } = await supabase
       .from("deliveries")
       .update({
@@ -689,34 +833,32 @@ export default function App() {
         missing_crates_resolved_at: resolved ? new Date().toISOString() : null,
       })
       .eq("id", deliveryId);
-    if (error) {
-      alert("Could not save: " + error.message);
-      return;
-    }
+    if (error) throw error;
     await logEvent({
       driver_id: driverId,
       delivery_id: deliveryId,
       event_type: "debt_resolved",
       detail: resolved ? "Fully collected" : `Collected ${amountCollected}, ${remaining} still owed`,
     });
-    loadAll();
   };
 
   // Driver-facing collection of empty crates left with a customer — same shape
   // as collectMissingCrates: requires a photo, supports partial pickup.
-  const collectEmptyCrates = async (deliveryId, driverId, amountCollected, photoUrl) => {
+  const collectMissingCrates = (...args) =>
+    sendOrQueue("collectMissingCrates", runCollectMissingCrates, args).catch((e) => alert("Could not save: " + e.message));
+
+  const runCollectEmptyCrates = async (deliveryId, driverId, amountCollected, photoUrl) => {
     const { data: cur, error: e1 } = await supabase
       .from("deliveries")
       .select("empty_crates_left, empty_crates_photos")
       .eq("id", deliveryId)
       .single();
-    if (e1) {
-      alert("Could not save: " + e1.message);
-      return;
-    }
+    if (e1 && e1.code === "PGRST116") return; // delivery was deleted — nothing to save
+    if (e1) throw e1;
     const remaining = Math.max(0, (cur.empty_crates_left || 0) - Number(amountCollected || 0));
     const resolved = remaining <= 0;
-    const mergedPhotos = [...(cur.empty_crates_photos || []), photoUrl];
+    if (photoUrl && (cur.empty_crates_photos || []).includes(photoUrl)) return; // already saved by an earlier try
+    const mergedPhotos = [...(cur.empty_crates_photos || []), photoUrl].filter(Boolean);
     const { error } = await supabase
       .from("deliveries")
       .update({
@@ -724,18 +866,16 @@ export default function App() {
         empty_crates_photos: mergedPhotos,
       })
       .eq("id", deliveryId);
-    if (error) {
-      alert("Could not save: " + error.message);
-      return;
-    }
+    if (error) throw error;
     await logEvent({
       driver_id: driverId,
       delivery_id: deliveryId,
       event_type: "empty_crates_collected",
       detail: resolved ? "All empty crates picked up" : `Picked up ${amountCollected}, ${remaining} still left`,
     });
-    loadAll();
   };
+  const collectEmptyCrates = (...args) =>
+    sendOrQueue("collectEmptyCrates", runCollectEmptyCrates, args).catch((e) => alert("Could not save: " + e.message));
 
   // ---- Layout ----
   return (
@@ -837,7 +977,7 @@ export default function App() {
               marginBottom: 14,
             }}
           >
-            📡 No signal — Start route / Arrived taps are saved and will send automatically once you're back online.
+            No signal. Keep working: everything is saved on this device and sends by itself when signal is back.
             {pendingSync > 0 && ` (${pendingSync} waiting)`}
           </div>
         )}
@@ -1060,6 +1200,7 @@ export default function App() {
                 Lock
               </button>
             </div>
+            <ReceiptAlerts events={events} deliveries={deliveries} customers={customers} drivers={drivers} />
             {adminTab === "plan" ? (
               <AdminPlan
                 drivers={drivers}
@@ -1139,6 +1280,7 @@ export default function App() {
             updateStatus={updateStatus}
             submitPartialDelivery={submitPartialDelivery}
             markDelivered={markDelivered}
+            saveReceiptCheck={saveReceiptCheck}
             resolveMissingCrates={resolveMissingCrates}
             collectMissingCrates={collectMissingCrates}
             collectEmptyCrates={collectEmptyCrates}

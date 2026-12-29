@@ -8,10 +8,26 @@ import TrackingPage from "./TrackingPage.jsx";
 import "./index.css";
 import { initNotifications } from "./notifications";
 
+const isNativeApp = !!(window.Capacitor && window.Capacitor.isNativePlatform && window.Capacitor.isNativePlatform());
 if ("serviceWorker" in navigator) {
-  window.addEventListener("load", () => {
-    navigator.serviceWorker.register("/sw.js").catch((err) => console.error("SW registration failed:", err));
-  });
+  if (isNativeApp) {
+    // The installed app already has all its files on the device. A saved web
+    // copy could only show an old version after an update, so remove it.
+    navigator.serviceWorker.getRegistrations().then((rs) => rs.forEach((r) => r.unregister())).catch(() => {});
+  } else {
+    window.addEventListener("load", async () => {
+      try {
+        await navigator.serviceWorker.register("/sw.js");
+        const reg = await navigator.serviceWorker.ready;
+        // Load the on-device receipt reader's code too, then save everything
+        await import("tesseract.js").catch(() => {});
+        const urls = performance.getEntriesByType("resource").map((r) => r.name).filter((u) => u.startsWith(window.location.origin) && !u.includes("/api/"));
+        reg.active.postMessage({ type: "save-for-offline", urls });
+      } catch (err) {
+        console.error("SW registration failed:", err);
+      }
+    });
+  }
 }
 
 initNotifications();

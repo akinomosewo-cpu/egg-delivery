@@ -2,7 +2,9 @@ import { useState, useEffect, useRef, useCallback } from "react";
 import { T, Btn, Tag, NumInput, MediaCapture, SignaturePad, fmtQty } from "./ui";
 import { uploadPhoto } from "../supabase";
 import { tagAsDriver } from "../notifications";
-import { queueAction, looksOffline } from "../offlineQueue";
+import { queueAction, looksOffline, hasPendingPhoto } from "../offlineQueue";
+import { naira } from "../receiptCheck";
+import ReceiptStep from "./ReceiptStep";
 
 
 const sizesLine = (d) => {
@@ -63,6 +65,7 @@ export default function DriverApp({
   updateStatus,
   submitPartialDelivery,
   markDelivered,
+  saveReceiptCheck,
   resolveMissingCrates,
   collectMissingCrates,
   collectEmptyCrates,
@@ -86,10 +89,41 @@ export default function DriverApp({
   const [backorderCrates, setBackorderCrates] = useState("");
   const [signatureUrl, setSignatureUrl] = useState(null);
   const [signatureSkipped, setSignatureSkipped] = useState(false);
-  const [payment, setPayment] = useState("");
-  const [receiptPhotos, setReceiptPhotos] = useState([]);
+  // Receipts already checked, by delivery. Kept on the device so closing the
+  // app halfway through a stop doesn't make the driver start over.
+  const [receiptChecks, setReceiptChecks] = useState(() => {
+    try { return JSON.parse(localStorage.getItem("receiptChecks") || "{}"); } catch { return {}; }
+  });
+  const setReceiptCheck = (id, check) =>
+    setReceiptChecks((prev) => {
+      const next = Object.fromEntries(Object.entries({ ...prev, [id]: check }).filter(([, c]) => c).slice(-40));
+      try { localStorage.setItem("receiptChecks", JSON.stringify(next)); } catch { /* storage full */ }
+      return next;
+    });
   const [busy, setBusy] = useState(false);
   const [offlineToast, setOfflineToast] = useState(null);
+
+  const clearStopForm = () => {
+    setDc("");
+    setExtraDelivered("");
+    setEmptyPickedUp("");
+    setEmptyLeft("");
+    setStopPhotos([]);
+    setStopVideo(null);
+    setMissingEggs("");
+    setMissingCrates("");
+    setBackorderCrates("");
+    setSignatureUrl(null);
+    setSignatureSkipped(false);
+  };
+  // Going back and opening a different customer must start with a blank form,
+  // or the first customer's photos and numbers get saved to the second.
+  const formFor = useRef(null);
+  const openStopScreen = (id) => {
+    if (formFor.current !== id) clearStopForm();
+    formFor.current = id;
+    setOpenStop(id);
+  };
 
   // Anything the driver did offline is remembered here (and in localStorage,
   // so it survives the 5-second refresh, app restarts and reconnecting).
@@ -142,7 +176,7 @@ export default function DriverApp({
                 )
               );
             }
-            showOfflineToast("📡 No signal — action saved and will sync automatically when you're back online.");
+            showOfflineToast("No signal. Saved on this device, it will send by itself when you're back online.");
             return "__queued__";
           }
           throw err;
@@ -586,9 +620,28 @@ export default function DriverApp({
             const projectedTotal = alreadyDelivered + thisVisit;
             const isFinalVisit = projectedTotal >= stop.crates_assigned && thisVisit > 0;
             const receiptRequired = !c || c.requires_receipt !== false;
+            const receipt = receiptChecks[stop.id];
+
+            // Receipt first: the crate form stays closed until it's checked
+            if (receiptRequired && !receipt) {
+              return (
+                <ReceiptStep
+                  key={stop.id}
+                  stop={stop}
+                  onSave={(check) => saveReceiptCheck(stop.id, check, { driver_id: driverId, customer_id: stop.customer_id })}
+                  onPass={(check) => setReceiptCheck(stop.id, check)}
+                />
+              );
+            }
 
             return (
               <>
+                {receipt && (
+                  <div style={{ background: receipt.ok ? T.greenBg : "#FBEAE6", color: receipt.ok ? "#2F5E14" : T.red, borderRadius: 14, padding: "6px 6px 6px 14px", minHeight: 48, fontSize: 14, fontWeight: 800, marginBottom: 18, display: "flex", alignItems: "center", justifyContent: "space-between", gap: 10 }}>
+                    <span>{receipt.ok ? `Receipt checked: ${naira(receipt.paid)}` : `Paid ${naira(receipt.paid)}. Boss said go ahead.`}</span>
+                    <button onClick={() => setReceiptCheck(stop.id, null)} style={{ minHeight: 40, padding: "0 12px", border: "none", background: "none", color: "inherit", fontFamily: "inherit", fontSize: 14, fontWeight: 800, textDecoration: "underline", cursor: "pointer" }}>Redo</button>
+                  </div>
+                )}
                 {alreadyDelivered > 0 && (
                   <div style={{ background: T.greenBg, borderRadius: 12, padding: "10px 14px", fontSize: 14, fontWeight: 700, marginBottom: 14 }}>
                     Already dropped off: {alreadyDelivered} of {stop.crates_assigned} crates
@@ -646,26 +699,6 @@ export default function DriverApp({
                       <NumInput label="Crates owed to customer (short of eggs)" value={backorderCrates} onChange={setBackorderCrates} width={220} />
                     </div>
 
-                    <div style={{ marginBottom: 16 }}>
-                      {/* payment removed from driver form */}
-                    </div>
-
-                    {receiptRequired && (
-                      <div style={{ marginBottom: 18 }}>
-                        <MediaCapture
-                          photos={receiptPhotos}
-                          onAddPhoto={(url) => setReceiptPhotos((p) => [...p, url])}
-                          onRemovePhoto={(i) => setReceiptPhotos((p) => p.filter((_, idx) => idx !== i))}
-                          video={null}
-                          onSetVideo={() => {}}
-                          onRemoveVideo={() => {}}
-                          upload={uploadPhoto}
-                          maxPhotos={5}
-                          label="Receipt photos (1 required, up to 5)"
-                        />
-                      </div>
-                    )}
-
                     <div style={{ marginBottom: 18 }}>
                       <div style={{ fontSize: 15, fontWeight: 800, marginBottom: 10 }}>Customer signature</div>
                       {signatureSkipped ? (
@@ -680,7 +713,11 @@ export default function DriverApp({
                         </div>
                       ) : signatureUrl ? (
                         <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
-                          <img src={signatureUrl} alt="customer signature" style={{ width: 110, height: 46, objectFit: "contain", background: "#fff", border: `1.5px solid ${T.line}`, borderRadius: 6 }} />
+                          {signatureUrl.startsWith("pending://") ? (
+                            <span style={{ fontSize: 14, fontWeight: 800, color: "#2F5E14" }}>Signature saved</span>
+                          ) : (
+                            <img src={signatureUrl} alt="customer signature" style={{ width: 110, height: 46, objectFit: "contain", background: "#fff", border: `1.5px solid ${T.line}`, borderRadius: 6 }} />
+                          )}
                           <Btn kind="ghost" small onClick={() => setSignatureUrl(null)}>
                             Redo
                           </Btn>
@@ -700,10 +737,9 @@ export default function DriverApp({
                   </>
                 )}
 
-                {stopPhotos.some(u => u.startsWith("pending://")) && (
-                  <div style={{ fontSize: 13, color: "#8A5A00", fontWeight: 800, marginBottom: 10, textAlign: "center", display: "flex", alignItems: "center", justifyContent: "center", gap: 2 }}>
-                    <span className="btn-spin" aria-hidden="true" />
-                    Photo still uploading — please wait before submitting
+                {hasPendingPhoto([stopPhotos, signatureUrl]) && (
+                  <div style={{ fontSize: 13, color: "#2F5E14", fontWeight: 700, marginBottom: 10, textAlign: "center", lineHeight: 1.4 }}>
+                    Photos are saved on this device. You can finish the stop now, they upload when signal is back.
                   </div>
                 )}
                 <Btn
@@ -713,9 +749,7 @@ export default function DriverApp({
                     busy ||
                     thisVisit <= 0 ||
                     stopPhotos.length === 0 ||
-                    stopPhotos.some(u => u.startsWith("pending://")) ||
-                    receiptPhotos.some(u => u.startsWith("pending://")) ||
-                    (isFinalVisit && ((receiptRequired && receiptPhotos.length === 0) || (!signatureUrl && !signatureSkipped)))
+                    (isFinalVisit && !signatureUrl && !signatureSkipped)
                   }
                   onClick={async () => {
                     setBusy(true);
@@ -736,11 +770,11 @@ export default function DriverApp({
                           missingCrates === "" ? 0 : Number(missingCrates),
                           signatureUrl,
                           { bigLarge: 0, smallLarge: 0, medium: 0, pullet: 0 },
-                          payment === "" ? 0 : Number(payment),
-                          receiptPhotos[0] || null,
+                          receipt ? receipt.paid : 0,
+                          receipt ? receipt.photos[0] || null : null,
                           crateExchange,
                           { driver_id: driverId, customer_id: stop.customer_id },
-                          receiptPhotos
+                          receipt ? receipt.photos : []
                         );
                       } else {
                         await submitPartialDelivery(stop.id, thisVisit, stopPhotos, stopVideo, crateExchange, {
@@ -759,19 +793,7 @@ export default function DriverApp({
                         markLocal(stop.id, "delivered");
                       }
                       setOpenStop(null);
-                      setDc("");
-                      setExtraDelivered("");
-                      setEmptyPickedUp("");
-                      setEmptyLeft("");
-                      setStopPhotos([]);
-                      setStopVideo(null);
-                      setMissingEggs("");
-                      setMissingCrates("");
-                      setBackorderCrates("");
-                      setSignatureUrl(null);
-                      setSignatureSkipped(false);
-                      setPayment("");
-                      setReceiptPhotos([]);
+                      clearStopForm();
                     }
                   }}
                 >
@@ -976,7 +998,7 @@ export default function DriverApp({
                 <button
                   onClick={() => {
                     if (!isDone) {
-                      setOpenStop(d.id);
+                      openStopScreen(d.id);
                       setDc("");
                       setExtraDelivered("");
                       setEmptyPickedUp("");
@@ -1142,7 +1164,7 @@ export default function DriverApp({
         return (
           <div key={type} style={{ background: T.card, border: `1.5px solid ${T.line}`, borderRadius: 12, padding: 14 }}>
             <div style={{ fontWeight: 800, fontSize: 14, marginBottom: 4 }}>Report {label} warehouse count</div>
-            <div style={{ fontSize: 12, color: T.mute, marginBottom: 10 }}>{question} A photo and video are both required as proof.</div>
+            <div style={{ fontSize: 12, color: T.mute, marginBottom: 10 }}>{question} A photo is required as proof.</div>
             <div style={{ display: "flex", gap: 8, marginBottom: 12, flexWrap: "wrap" }}>
               <NumInput label="Small" value={s.small} onChange={(v) => setField("small", v)} width={90} />
               <NumInput label="Medium" value={s.medium} onChange={(v) => setField("medium", v)} width={90} />
@@ -1158,7 +1180,7 @@ export default function DriverApp({
                 onRemoveVideo={() => setField("video", null)}
                 upload={uploadPhoto}
                 maxPhotos={1}
-                label="Photo and video proof (both required)"
+                label="Photo proof (required)"
               />
             </div>
             <Btn

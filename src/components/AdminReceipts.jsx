@@ -30,7 +30,7 @@ export default function AdminReceipts({ customers }) {
 
     supabase
       .from("deliveries")
-      .select("id, customer_id, delivery_date, payment_collected, receipt_url, status")
+      .select("id, customer_id, delivery_date, payment_collected, price_due, receipt_url, status")
       .eq("delivery_date", dateStr)
       .not("receipt_url", "is", null)
       .order("customer_id", { ascending: true })
@@ -102,12 +102,17 @@ export default function AdminReceipts({ customers }) {
         <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
           {rows.map((d) => {
             const photo = d.receipt_url && !d.receipt_url.startsWith("pending://") ? d.receipt_url : null;
+            const paid = Number(d.payment_collected || 0);
+            const wrong = paid > 0 && Number(d.price_due || 0) > 0 && paid !== Number(d.price_due);
             return (
-              <div key={d.id} style={{ background: "#fff", border: "1.5px solid #e0e0d8", borderRadius: 12, padding: 14 }}>
+              <div key={d.id} style={{ background: "#fff", border: wrong ? `1.5px solid ${T.red}` : "1.5px solid #e0e0d8", borderRadius: 12, padding: 14 }}>
                 <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 10 }}>
                   <div style={{ fontWeight: 800, fontSize: 15 }}>{customerName(d.customer_id)}</div>
-                  <div style={{ fontWeight: 900, fontSize: 18, color: "#2a7a2a" }}>
-                    &#8358;{fmtMoney(d.payment_collected)}
+                  <div style={{ textAlign: "right" }}>
+                    <div style={{ fontWeight: 900, fontSize: 18, color: wrong ? T.red : "#2a7a2a" }}>
+                      &#8358;{fmtMoney(d.payment_collected)}
+                    </div>
+                    {wrong && <div style={{ fontSize: 12, fontWeight: 700, color: T.red }}>Price &#8358;{fmtMoney(d.price_due)}</div>}
                   </div>
                 </div>
                 {photo ? (

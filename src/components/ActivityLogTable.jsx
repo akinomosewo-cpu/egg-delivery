@@ -11,6 +11,10 @@ const EVENT_TEXT = {
   delivered: (drv, cust) => `${drv} delivered to ${cust}`,
   crates_submitted: (drv) => `${drv} sent in crates collected`,
   debt_resolved: (drv) => `${drv} collected owed crates back from a customer`,
+  empty_crates_collected: (drv) => `${drv} picked up empty crates from a customer`,
+  receipt_ok: (drv, cust) => `${drv} checked the receipt at ${cust}`,
+  receipt_mismatch: (drv, cust) => `Wrong payment at ${cust}, reported by ${drv}`,
+  receipt_override: (drv, cust) => `${drv} went ahead at ${cust}: "Boss said go ahead"`,
 };
 
 const EVENT_LABEL = {
@@ -22,6 +26,10 @@ const EVENT_LABEL = {
   delivered: "Delivered",
   crates_submitted: "Crates submitted",
   debt_resolved: "Crates collected",
+  empty_crates_collected: "Empties collected",
+  receipt_ok: "Receipt checked",
+  receipt_mismatch: "Wrong payment",
+  receipt_override: "Went ahead",
 };
 
 const fmtDateTime = (ts) =>
@@ -64,6 +72,7 @@ export default function ActivityLogTable({ events, drivers, customers, showAccou
     type: e.event_type,
     deliveryId: e.delivery_id || null,
     label: EVENT_LABEL[e.event_type] || e.event_type,
+    detail: String(e.event_type).startsWith("receipt_") ? e.detail : null,
     description: (EVENT_TEXT[e.event_type] || (() => e.event_type))(driverName(e.driver_id), customerName(e.customer_id)),
   }));
 
@@ -184,6 +193,7 @@ export default function ActivityLogTable({ events, drivers, customers, showAccou
                 {showAccount && <div style={{ fontSize: 13, fontWeight: 700 }}>{r.account}</div>}
                 <div style={{ fontSize: 13 }}>
                   {r.description}
+                  {r.detail && <div style={{ fontSize: 12, color: r.type === "receipt_ok" ? T.mute : T.red, marginTop: 2 }}>{r.detail}</div>}
                   <div style={{ marginTop: 2, display: "flex", gap: 6, alignItems: "center" }}>
                     <Tag color={T.mute} bg={T.tan}>
                       {r.label}

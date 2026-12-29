@@ -209,6 +209,7 @@ export const MediaCapture = ({
 }) => {
   const [busyPhoto, setBusyPhoto] = useState(false);
   const [err, setErr] = useState(null);
+  const [previews, setPreviews] = useState({}); // photos waiting on this device have no web link yet
   const atMax = photos.length >= maxPhotos;
 
   const handleTakePhoto = async () => {
@@ -219,6 +220,7 @@ export const MediaCapture = ({
       const file = await takePhotoWithCapacitor();
       if (!file) return; // cancelled
       const url = await upload(file);
+      if (url.startsWith("pending://")) setPreviews((p) => ({ ...p, [url]: URL.createObjectURL(file) }));
       onAddPhoto(url);
     } catch (ex) {
       setErr(ex.message || "Camera failed — check permissions and retry");
@@ -238,18 +240,18 @@ export const MediaCapture = ({
       <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center", marginBottom: 10 }}>
         {photos.map((p, i) => (
           <div key={i} style={{ position: "relative" }}>
-            {p.startsWith("pending://") ? (
+            {p.startsWith("pending://") && !previews[p] ? (
               <div style={{
                 width: 64, height: 64, borderRadius: 12, border: `1.5px solid ${T.yolk}`,
                 background: T.greenBg, display: "flex", flexDirection: "column", gap: 4,
                 alignItems: "center", justifyContent: "center", fontSize: 10, color: T.yolkDark, fontWeight: 800,
               }}>
-                <span className="btn-spin" aria-hidden="true" style={{ margin: 0 }} />
-                <div>Queued</div>
+                {CameraIcon}
+                <div>Saved</div>
               </div>
             ) : (
               <img
-                src={p}
+                src={previews[p] || p}
                 alt={`photo ${i + 1}`}
                 style={{ width: 64, height: 64, objectFit: "cover", borderRadius: 12, border: `1.5px solid ${T.line}`, display: "block" }}
               />
@@ -299,7 +301,7 @@ export const MediaCapture = ({
           cursor: (busyPhoto || atMax) ? "not-allowed" : "pointer",
         }}
       >
-        {busyPhoto ? withSpinner("Uploading…") : <>{CameraIcon} Take a photo now</>}
+        {busyPhoto ? withSpinner("Saving photo…") : <>{CameraIcon} Take a photo now</>}
       </button>
 
       {err && <div style={{ fontSize: 12, color: T.red, fontWeight: 700, marginTop: 6 }}>{err}</div>}

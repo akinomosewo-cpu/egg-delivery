@@ -61,7 +61,8 @@ export async function queueCount() {
 export function looksOffline(error) {
   if (!navigator.onLine) return true;
   const msg = (error && error.message) || "";
-  return /fetch|network|failed to fetch|NetworkError/i.test(msg);
+  // "Load failed" and "connection was lost" are how iPhones word it
+  return /fetch|network|load failed|connection was lost|internet connection|timed? ?out|^offline$/i.test(msg);
 }
 
 // ---- Pending photo blobs ----
@@ -115,4 +116,42 @@ export async function removePendingPhoto(id) {
 
 export function isPendingUrl(url) {
   return typeof url === "string" && url.startsWith("pending://");
+}
+
+// True if anything inside these values is a photo still waiting on the device
+export function hasPendingPhoto(v) {
+  if (Array.isArray(v)) return v.some(hasPendingPhoto);
+  if (v && typeof v === "object") return Object.values(v).some(hasPendingPhoto);
+  return isPendingUrl(v);
+}
+
+// ---- Last known data ----
+// A copy of the last successful load, so the app opens with the driver list
+// and today's stops even if the phone has no signal when it starts.
+function openSnapshotDB() {
+  return new Promise((resolve, reject) => {
+    const req = indexedDB.open("egg-snapshot", 1);
+    req.onupgradeneeded = () => req.result.createObjectStore("data");
+    req.onsuccess = () => resolve(req.result);
+    req.onerror = () => reject(req.error);
+  });
+}
+
+export async function saveSnapshot(data) {
+  const db = await openSnapshotDB();
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction("data", "readwrite");
+    tx.objectStore("data").put(data, "latest");
+    tx.oncomplete = () => { db.close(); resolve(); };
+    tx.onerror = () => { db.close(); reject(tx.error); };
+  });
+}
+
+export async function loadSnapshot() {
+  const db = await openSnapshotDB();
+  return new Promise((resolve, reject) => {
+    const req = db.transaction("data", "readonly").objectStore("data").get("latest");
+    req.onsuccess = () => { db.close(); resolve(req.result || null); };
+    req.onerror = () => { db.close(); reject(req.error); };
+  });
 }
