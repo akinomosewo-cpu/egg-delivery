@@ -52,7 +52,9 @@ export default function ReceiptStep({ stop, onSave, onPass }) {
   const check = async () => {
     setChecking(true);
     try {
-      const done = await Promise.all(receipts.map(async (r) => ({ ...r, reading: r.reading || (await reading.current.get(r.url)) || null })));
+      // A slow tablet mustn't leave the driver stuck: after 20 seconds go by what was typed
+      const tooLong = new Promise((r) => setTimeout(() => r(null), 20000));
+      const done = await Promise.all(receipts.map(async (r) => ({ ...r, reading: r.reading || (await Promise.race([reading.current.get(r.url), tooLong])) || null })));
       const verdict = judgeReceipts({ due, receipts: done });
       const record = { photos: receipts.map((r) => r.url), paid: verdict.paid, ok: verdict.ok, detail: verdict.detail, due, at: new Date().toISOString() };
       await onSave(record);

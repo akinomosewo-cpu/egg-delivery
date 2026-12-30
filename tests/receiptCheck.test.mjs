@@ -1,7 +1,7 @@
 // Run with: node --test tests/
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { parseReceiptText, parseReceiptStatus, parseReceiptRef, judgeReceipts } from "../src/receiptCheck.js";
+import { parseReceiptText, parseReceiptStatus, parseReceiptRefs, judgeReceipts, countVotes, amountsInLine } from "../src/receiptCheck.js";
 
 const receipts = [
   ["plain naira", "OPay\nTransaction Receipt\n₦160,000.00\nSuccessful\nRecipient 8031234567\nFee ₦50.00", 160000],
@@ -52,8 +52,8 @@ test("same receipt twice", () => {
 test("two different receipts for the same amount are fine", () => assert.equal(judgeReceipts({ due: 180000, receipts: [{ typed: "90000", reading: read(90000, { ref: "A1234567890123" }) }, { typed: "90000", reading: read(90000, { ref: "B9876543210987" }) }] }).ok, true));
 test("one of several still pending", () => assert.equal(judgeReceipts({ due: 10000, receipts: [{ typed: "5000", reading: read(5000) }, { typed: "5000", reading: read(5000, { status: "pending" }) }] }).paid, 5000));
 test("reference numbers", () => {
-  assert.equal(parseReceiptRef("Session ID 000013261229104200012345\nAcct 0123456789"), "000013261229104200012345");
-  assert.equal(parseReceiptRef("Acct 0123456789 Phone +2348031234567"), null);
+  assert.equal(parseReceiptRefs("Session ID 000013261229104200012345\nAcct 0123456789")[0], "000013261229104200012345");
+  assert.equal(parseReceiptRefs("Acct 0123456789 Phone +2348031234567").length, 0);
 });
 test("naira sign read as an 8", () => {
   assert.equal(one(40000, "40000", read(840000)).ok, true);
@@ -66,3 +66,28 @@ test("status words", () => {
   assert.equal(parseReceiptStatus("Transaction unsuccessful"), "failed");
   assert.equal(parseReceiptStatus("OPay receipt"), "unknown");
 });
+
+// Text as it really came off photos of customers' receipts (names removed)
+const real = [
+  ["Fidelity, on a phone", "Transaction  NGN 2,386,400 0d\nINTERTRANSFER\n28 December 2026 at 11:50 am GMT+1\nReference  ONB26122811500800347\nSUCCESSFUL\ncall True Serve on 0700 3233 5489", 2386400],
+  ["Moniepoint app", "DEBIT\nN2140,000.00\nTransaction Status\nSuccessful\nCOSNG | 0055848682", 2140000],
+  ["Moniepoint paper, faded", "RECEIPT NO  0000007667\nNGN2, 211,85¢. 90\nSUCCESSFUL", 2211850],
+  ["OPay paper", "SN  83260306408846\nOPay POS  4.3.3\nNGN 874,350.00\nAPPROVED", 874350],
+  ["Moniepoint, cracked screen", "RECEIPT NO  0000007566\nNGN 1, 171,000.00,\nSUCCESSFUL", 1171000],
+];
+for (const [name, text, want] of real)
+  test(`real receipt: ${name}`, () => { assert.equal(parseReceiptText(text), want); assert.equal(parseReceiptStatus(text), "successful"); });
+for (const cut of ["NGN2, 211,85", "NGN2, 211.85", "NGN2, 211,8%", "NGN2, 211,BS", "NGN2, 211,", "Noi, 171,000.00", "NG, 171,000.00"])
+  test(`cut-off number is not an amount: ${cut}`, () => assert.deepEqual(amountsInLine(cut), []));
+test("a POS machine's serial number is not a reference", () => assert.deepEqual(parseReceiptRefs("SN  83260306408846\nSessionID  1000042612291507501"), ["1000042612291507501"]));
+test("not approved", () => assert.equal(parseReceiptStatus("Transaction not approved"), "failed"));
+const look = (value) => ({ value, marked: true });
+test("looks: nearly all agree", () => assert.deepEqual(countVotes([look(5000), look(5000), look(5000), look(6000)]), { amount: 5000, sure: true, seen: [5000] }));
+test("looks: split", () => assert.equal(countVotes([look(5000), look(5000), look(6000), null]).sure, false));
+test("looks: tie means no answer", () => assert.equal(countVotes([look(5000), look(5000), look(6000), look(6000)]).amount, null));
+test("an unsure reading never blocks, but the admins are told", () => {
+  const v = one(1171000, "1171000", read(1174000, { sure: false, seen: [1174000] }));
+  assert.equal(v.ok, true); assert.match(v.detail, /couldn't be read clearly/);
+});
+test("front of the number cut off", () => assert.equal(one(2386400, "2386400", read(386400, { sure: true })).ok, true));
+test("a missing zero is still caught", () => assert.equal(one(200000, "200000", read(20000, { sure: true })).ok, false));
