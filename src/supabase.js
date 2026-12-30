@@ -1,66 +1,33 @@
 import { createClient } from "@supabase/supabase-js";
-import { savePendingPhoto } from "./offlineQueue";
 
 export const supabase = createClient(
   import.meta.env.VITE_SUPABASE_URL,
   import.meta.env.VITE_SUPABASE_ANON_KEY,
   {
     global: {
-      // Tell the app the moment a request can't get through, so the
-      // "No signal" banner is right even when the phone shows full bars
-      fetch: (...args) =>
-        fetch(...args).catch((e) => {
-          if (e && e.name !== "AbortError") window.dispatchEvent(new Event("server-unreachable"));
-          throw e;
-        }),
+      // Tells the app the moment a request can't get through, so the "No signal"
+      // banner is right even when the phone shows full bars. A request stuck for
+      // 30 seconds is cancelled for real, so it can't keep using a weak connection.
+      fetch: async (url, opts = {}) => {
+        const ctrl = new AbortController();
+        if (opts.signal) opts.signal.addEventListener("abort", () => ctrl.abort());
+        let late = false;
+        const timer = setTimeout(() => { late = true; ctrl.abort(); }, 30000);
+        try {
+          return await fetch(url, { ...opts, signal: ctrl.signal });
+        } catch (e) {
+          if (late || !e || e.name !== "AbortError") window.dispatchEvent(new Event("server-unreachable"));
+          throw late ? new TypeError("network timeout") : e;
+        } finally {
+          clearTimeout(timer);
+        }
+      },
     },
   }
 );
 
 // Today's date as YYYY-MM-DD in local time
 export const today = () => new Date().toLocaleDateString("en-CA");
-
-// Upload a photo to storage, return its public URL.
-// If the network is unavailable or too slow, saves the photo locally
-// to IndexedDB and returns a pending:// URL instead — the offline queue
-// processor will upload it for real once signal returns, swapping in the
-// real URL transparently. The rest of the app never needs to handle this.
-export async function uploadPhoto(file) {
-  const isVideo = file.type.startsWith("video/");
-  const maxBytes = isVideo ? 20 * 1024 * 1024 : 8 * 1024 * 1024;
-  if (file.size > maxBytes) {
-    const maxMb = Math.round(maxBytes / (1024 * 1024));
-    throw new Error(
-      isVideo
-        ? `That video is too large (over ${maxMb}MB). Please record a shorter clip and try again.`
-        : `That photo is too large (over ${maxMb}MB). Try again — most phone cameras save well under this.`
-    );
-  }
-
-  // Try the real upload first — short 8s timeout so a bad SIM connection
-  // fails fast instead of blocking the driver for 20 seconds
-  try {
-    if (!navigator.onLine) throw new Error("offline");
-    const ext = file.name.split(".").pop() || (isVideo ? "mp4" : "jpg");
-    const path = `${today()}/${Date.now()}-${Math.random().toString(36).slice(2, 8)}.${ext}`;
-    const uploadPromise = supabase.storage.from("delivery-photos").upload(path, file);
-    const timeoutPromise = new Promise((_, reject) =>
-      setTimeout(() => reject(new Error("timeout")), 8000)
-    );
-    const { error } = await Promise.race([uploadPromise, timeoutPromise]);
-    if (!error) {
-      const { data } = supabase.storage.from("delivery-photos").getPublicUrl(path);
-      return data.publicUrl;
-    }
-    console.warn("Upload failed, saving to device:", error.message);
-  } catch (e) {
-    console.warn("Upload failed, saving to device:", e.message);
-  }
-
-  // No signal or upload failed — save locally and return a pending:// URL
-  const pendingId = await savePendingPhoto(file);
-  return pendingId;
-}
 
 // Calculate total storage used in the photo/video bucket by summing real file sizes.
 // (The anon key can't read Supabase's billing API, so this adds it up directly —

@@ -1,6 +1,7 @@
 import { useRef, useState, useEffect, forwardRef, useImperativeHandle } from "react";
 import { Camera, CameraResultType, CameraSource } from "@capacitor/camera";
 import InAppCamera, { canUseInAppCamera } from "./InAppCamera";
+import { isPendingUrl, removePendingPhoto } from "../offlineQueue";
 
 export const T = {
   ink: "#111111",
@@ -32,7 +33,7 @@ export const fmtDateTime = (ts) =>
     : "";
 
 // Shows a small spinner in front of in-progress labels ("Saving…", "Claiming…")
-const withSpinner = (children) =>
+export const withSpinner = (children) =>
   typeof children === "string" && children.endsWith("…") ? (
     <>
       <span className="btn-spin" aria-hidden="true" />
@@ -189,62 +190,70 @@ const takePhotoWithCapacitor = async () => {
   }
 };
 
-const CameraIcon = (
+export const CameraIcon = (
   <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
     <path d="M4 8h3l2-3h6l2 3h3v11H4z" />
     <circle cx="12" cy="13" r="3.5" />
   </svg>
 );
 
-// MediaCapture — shared across the whole app (stop photos, receipt,
-// debt collection, warehouse counts). Camera icon greys out while uploading.
-export const MediaCapture = ({
-  photos,
-  onAddPhoto,
-  onRemovePhoto,
-  video,
-  onSetVideo,
-  onRemoveVideo,
-  upload,
-  maxPhotos = 5,
-  label = "Photos",
-}) => {
-  const [busyPhoto, setBusyPhoto] = useState(false);
+// Opens the camera, saves the photo, and hands back its link and the file.
+export function usePhotoTaker(upload, onPhoto) {
+  const [busy, setBusy] = useState(false);
   const [err, setErr] = useState(null);
-  const [previews, setPreviews] = useState({}); // photos waiting on this device have no web link yet
-  const atMax = photos.length >= maxPhotos;
-
   const [cameraOpen, setCameraOpen] = useState(false);
 
-  const handleTakePhoto = () => {
-    if (busyPhoto || atMax) return;
+  const savePhoto = async (getFile) => {
+    setBusy(true);
+    try {
+      const file = await getFile();
+      if (!file) return; // cancelled
+      onPhoto(await upload(file), file);
+    } catch (ex) {
+      setErr(ex.message || "Camera failed. Check permissions and try again.");
+      console.error(ex);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const take = () => {
+    if (busy) return;
     setErr(null);
     if (canUseInAppCamera()) setCameraOpen(true);
     else savePhoto(takePhotoWithCapacitor);
   };
 
-  const handleCameraFail = (e) => {
+  const cameraFailed = (e) => {
     setCameraOpen(false);
     if (e && (e.name === "NotAllowedError" || e.name === "SecurityError")) {
       setErr("Camera is turned off for this app. Turn it on in the tablet's settings: Apps, this app, Permissions, Camera.");
     } else savePhoto(takePhotoWithCapacitor);
   };
 
-  const savePhoto = async (getFile) => {
-    setBusyPhoto(true);
-    try {
-      const file = await getFile();
-      if (!file) return; // cancelled
-      const url = await upload(file);
-      if (url.startsWith("pending://")) setPreviews((p) => ({ ...p, [url]: URL.createObjectURL(file) }));
-      onAddPhoto(url);
-    } catch (ex) {
-      setErr(ex.message || "Camera failed — check permissions and retry");
-      console.error(ex);
-    } finally {
-      setBusyPhoto(false);
-    }
-  };
+  const camera = cameraOpen ? (
+    <InAppCamera
+      onPhoto={(file) => { setCameraOpen(false); savePhoto(async () => file); }}
+      onCancel={() => setCameraOpen(false)}
+      onFail={cameraFailed}
+    />
+  ) : null;
+
+  return { take, busy, err, camera };
+}
+
+// A photo the driver removed doesn't need to be uploaded any more
+export const forgetPhoto = (url) => { if (isPendingUrl(url)) removePendingPhoto(url).catch(() => {}); };
+
+// MediaCapture — shared across the whole app (stop photos, receipt,
+// debt collection, warehouse counts). Camera icon greys out while saving.
+export const MediaCapture = ({ photos, onAddPhoto, onRemovePhoto, upload, maxPhotos = 5, label = "Photos" }) => {
+  const [previews, setPreviews] = useState({}); // photos waiting on this device have no web link yet
+  const atMax = photos.length >= maxPhotos;
+  const { take, busy: busyPhoto, err, camera } = usePhotoTaker(upload, (url, file) => {
+    if (isPendingUrl(url)) setPreviews((p) => ({ ...p, [url]: URL.createObjectURL(file) }));
+    onAddPhoto(url);
+  });
 
   return (
     <div>
@@ -273,7 +282,7 @@ export const MediaCapture = ({
               />
             )}
             <button
-              onClick={() => onRemovePhoto(i)}
+              onClick={() => { forgetPhoto(p); onRemovePhoto(i); }}
               aria-label={`Remove photo ${i + 1}`}
               style={{
                 position: "absolute", top: -8, right: -8, width: 26, height: 26,
@@ -304,17 +313,11 @@ export const MediaCapture = ({
         )}
       </div>
 
-      {cameraOpen && (
-        <InAppCamera
-          onPhoto={(file) => { setCameraOpen(false); savePhoto(async () => file); }}
-          onCancel={() => setCameraOpen(false)}
-          onFail={handleCameraFail}
-        />
-      )}
+      {camera}
 
       {/* Take photo */}
       <button
-        onClick={handleTakePhoto}
+        onClick={take}
         disabled={busyPhoto || atMax}
         className="btn-soft"
         style={{

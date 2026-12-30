@@ -1,6 +1,7 @@
 import { useEffect, useState, useCallback, useRef } from "react";
 import { supabase, today, logEvent, requestNotificationPermission, notify } from "./supabase";
-import { queueAction, getQueuedActions, removeQueuedAction, queueCount, looksOffline, getPendingPhotos, removePendingPhoto, isPendingUrl, hasPendingPhoto, saveSnapshot, loadSnapshot } from "./offlineQueue";
+import { queueAction, getQueuedActions, removeQueuedAction, queueCount, looksOffline, getPendingPhotoIds, isPendingUrl, hasPendingPhoto, saveSnapshot, loadSnapshot } from "./offlineQueue";
+import { uploadWaitingPhotos, withUploadedLinks, uploading } from "./photoUploader";
 import { tagAsAdmin } from "./notifications";
 import { T } from "./components/ui";
 import AdminPlan from "./components/AdminPlan";
@@ -95,6 +96,7 @@ export default function App() {
   const [syncing, setSyncing] = useState(false);
   const [isOnline, setIsOnline] = useState(navigator.onLine);
   const [pendingSync, setPendingSync] = useState(0);
+  const [photoUpload, setPhotoUpload] = useState(null); // { number, total, percent } while one is sending
   const [error, setError] = useState(null);
 
   // Puts one full set of server data on screen (fresh, or the saved copy)
@@ -110,11 +112,15 @@ export default function App() {
     setDriverLocations(s.locations);
     setStockEntries(s.stock);
     setAllDeliveriesForStock(await withQueuedCollections(s.all, "collectEmptyCrates", "empty_crates_left"));
-    const queued = (await getQueuedActions().catch(() => []))
+    const saved = await getQueuedActions().catch(() => []);
+    const queued = saved
       .filter((q) => q.actionName === "addStockCount")
       .map((q) => ({ id: q.id, driver_id: q.args[0], count_type: q.args[1], amount_small: q.args[2], amount_medium: q.args[3], amount_large: q.args[4], work_date: new Date(q.createdAt).toLocaleDateString("en-CA"), created_at: new Date(q.createdAt).toISOString() }));
     setStockCounts([...queued, ...s.counts]);
-    setCustomerPayments(s.payments);
+    const queuedPayments = saved
+      .filter((q) => q.actionName === "recordPayment")
+      .map((q) => ({ id: q.id, customer_id: q.args[0], amount: q.args[1], photo_url: null, note: q.args[3], created_at: new Date(q.createdAt).toISOString() }));
+    setCustomerPayments([...queuedPayments, ...s.payments]);
   }, []);
   const lastData = useRef(null);   // newest server data we've had
   const lastSaved = useRef(0);
@@ -202,126 +208,101 @@ export default function App() {
   // event gets missed (weak signal, brief disconnect, etc). No spinner, no
   // page reload — just quietly keeps the data current in the background.
   useEffect(() => {
-    const interval = setInterval(() => {
-      loadAll();
-    }, 5000);
-    return () => clearInterval(interval);
+    // On a slow connection it waits longer between checks and stays out of the
+    // way of a photo that's uploading.
+    let stopped = false;
+    let timer;
+    const next = (ms) => { timer = setTimeout(tick, ms); };
+    const tick = async () => {
+      const t0 = Date.now();
+      if (!uploading) await loadAll();
+      if (!stopped) next(Math.min(60000, Math.max(5000, (Date.now() - t0) * 3)));
+    };
+    next(5000);
+    return () => { stopped = true; clearTimeout(timer); };
   }, [loadAll]);
 
   // Offline queue: the ONE place queued actions get replayed. Runs on
   // reconnect, on app start, and every 15s. A lock stops overlapping runs
   // (the online event + the timer used to fire it twice at once).
   const queueRunning = useRef(false);
-  const processQueue = useCallback(async () => {
-    if (queueRunning.current) return;
+  const queueAgain = useRef(false);
+  const openCalls = useRef(new Set()); // live saves still on their way to the server
+
+  // Sends every saved action whose photos are already up, in order.
+  const sendReadyActions = useCallback(async () => {
+    if (queueRunning.current) { queueAgain.current = true; return; } // something new was saved: go round once more
     queueRunning.current = true;
     try {
-      // Step 1: upload every photo saved to the device while offline.
-      // Uploaded links are remembered in localStorage so a photo that
-      // uploads on one attempt is never lost if the delivery itself has
-      // to wait for the next attempt.
-      let urlSwap = {};
-      try { urlSwap = JSON.parse(localStorage.getItem("photoUrlSwap") || "{}"); } catch { urlSwap = {}; }
-      let stillPending = new Set();
-      try {
-        const pending = await getPendingPhotos();
-        for (const p of pending) {
-          try {
-            const file = new File([p.buffer], p.name, { type: p.type });
-            const ext = (p.name.split(".").pop() || "jpg").toLowerCase();
-            const path = `${today()}/${Date.now()}-${Math.random().toString(36).slice(2, 8)}.${ext}`;
-            const { error } = await withTimeout(supabase.storage.from("delivery-photos").upload(path, file), 30000);
-            if (error) throw error;
-            const { data } = supabase.storage.from("delivery-photos").getPublicUrl(path);
-            urlSwap[p.id] = data.publicUrl;
-            try { localStorage.setItem("photoUrlSwap", JSON.stringify(urlSwap)); } catch {}
-            await removePendingPhoto(p.id);
-          } catch (e) {
-            // keep it on the device and try again next cycle — never give up
-            console.warn("Photo upload failed, will retry:", e.message);
-          }
-        }
-        stillPending = new Set((await getPendingPhotos()).map((p) => p.id));
-      } catch (e) {
-        console.warn("Photo queue check failed:", e.message);
-      }
+      // A slow live save may still land. Let it finish first, so the same
+      // drop-off is never sent twice at the same moment.
+      await Promise.allSettled([...openCalls.current]);
 
-      // Swap pending:// links for real ones. If a photo is STILL waiting to
-      // upload, the delivery isn't ready to sync yet — wait, so we never save
-      // a broken pending:// link to the server.
-      let notReady = false;
-      const fix = (u) => {
-        if (!isPendingUrl(u)) return u;
-        if (urlSwap[u]) return urlSwap[u];
-        if (stillPending.has(u)) { notReady = true; return u; }
-        return null; // photo no longer on device — drop the dead link
-      };
-      const fixList = (urls) => (Array.isArray(urls) ? urls.map(fix).filter(Boolean) : urls);
-
-      const simple = {
+      const onDevice = new Set(await getPendingPhotoIds().catch(() => []));
+      const items = await getQueuedActions();
+      const blocked = new Set(); // deliveries whose later steps must wait
+      const run = {
+        updateStatus: runUpdateStatus,
+        claimDelivery: runClaimDelivery,
+        submitPartialDelivery: runSubmitPartial,
+        markDelivered: runMarkDelivered,
+        receiptCheck: runReceiptCheck,
+        receiptPhotos: runReceiptPhotos,
         collectMissingCrates: runCollectMissingCrates,
         collectEmptyCrates: runCollectEmptyCrates,
         addStockCount: runAddStockCount,
+        recordPayment: runRecordPayment,
+      };
+      const waiting = (v) => (Array.isArray(v) ? v.some(waiting) : v && typeof v === "object" ? Object.values(v).some(waiting) : isPendingUrl(v) && onDevice.has(v));
+      // A link to a photo that no longer exists anywhere is dropped, never saved
+      const dropDead = (v) => {
+        if (Array.isArray(v)) return v.map(dropDead).filter((x) => x !== null);
+        if (v && typeof v === "object") return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, dropDead(x)]));
+        return isPendingUrl(v) ? null : v;
       };
 
-      // Step 2: replay queued actions in the order they happened
-      let items = [];
-      try { items = await getQueuedActions(); } catch { return; }
-      const blocked = new Set(); // deliveries that hit a real error — skip their later steps
       for (const item of items) {
-        notReady = false;
         const deliveryId = item.args && item.args[0];
         if (blocked.has(deliveryId)) continue;
+        const args = withUploadedLinks(item.args);
+        if (waiting(args)) { blocked.add(deliveryId); continue; } // photos still uploading; other deliveries carry on
         try {
-          if (item.actionName === "updateStatus") {
-            const [id, status, ctx] = item.args;
-            await withTimeout(runUpdateStatus(id, status, ctx), 15000);
-          } else if (item.actionName === "claimDelivery") {
-            const [id, driverId, helperIds] = item.args;
-            await withTimeout(runClaimDelivery(id, driverId, helperIds), 15000);
-          } else if (item.actionName === "submitPartialDelivery") {
-            const [id, addedCrates, photos, crateExchange, ctx] = item.args;
-            const fixedPhotos = fixList(photos);
-            if (notReady) { blocked.add(deliveryId); continue; } // photos still uploading — this delivery waits, others carry on
-            await withTimeout(runSubmitPartial(id, addedCrates, fixedPhotos, crateExchange, ctx), 20000);
-          } else if (item.actionName === "markDelivered") {
-            const a = [...item.args];
-            a[2] = fixList(a[2]); // stop photos
-            a[6] = fix(a[6]);     // signature
-            a[9] = fix(a[9]);     // receipt
-            a[12] = fixList(a[12]); // all receipt photos
-            if (notReady) { blocked.add(deliveryId); continue; } // photos still uploading — this delivery waits, others carry on
-            await withTimeout(runMarkDelivered(...a), 20000);
-          } else if (item.actionName === "receiptCheck") {
-            const [id, check, ctx] = item.args;
-            const photos = fixList(check.photos);
-            if (notReady) { blocked.add(deliveryId); continue; }
-            await withTimeout(runReceiptCheck(id, { ...check, photos }, ctx), 20000);
-          } else if (simple[item.actionName]) {
-            const a = item.args.map(fix);
-            if (notReady) continue;
-            await withTimeout(simple[item.actionName](...a), 20000);
-          }
+          if (run[item.actionName]) await run[item.actionName](...args.map(dropDead));
           await removeQueuedAction(item.id);
         } catch (e) {
-          if (looksOffline(e)) break; // signal dropped again — retry later, keep order
+          if (looksOffline(e)) break; // signal dropped again: retry later, keep order
           // A real (non-network) error: status/claim actions are safe to drop,
-          // but never throw away a delivery — leave it and retry next cycle.
+          // but never throw away a delivery. Leave it and retry next time.
           if (item.actionName === "updateStatus" || item.actionName === "claimDelivery") {
             console.warn("Dropping failed queued action:", item.actionName, e.message);
             await removeQueuedAction(item.id);
           } else {
             console.warn("Delivery sync failed, will retry:", e.message);
-            blocked.add(deliveryId); // keep it queued; let other deliveries sync
+            blocked.add(deliveryId);
           }
         }
       }
       setPendingSync(await queueCount());
       loadAll();
+    } catch (e) {
+      console.warn("Sync failed, will retry:", e && e.message);
     } finally {
       queueRunning.current = false;
     }
+    if (queueAgain.current) {
+      queueAgain.current = false;
+      await sendReadyRef.current();
+    }
   }, [loadAll]);
+  const sendReadyRef = useRef(sendReadyActions);
+  useEffect(() => { sendReadyRef.current = sendReadyActions; }, [sendReadyActions]);
+
+  // Small updates first, so a "wrong payment" alert never waits behind a photo.
+  // Then the photos, sending each delivery as soon as its last photo is up.
+  const processQueue = useCallback(async () => {
+    if (navigator.onLine) await sendReadyActions();
+    await uploadWaitingPhotos(sendReadyActions);
+  }, [sendReadyActions]);
 
   useEffect(() => {
     const goOnline = () => {
@@ -329,9 +310,16 @@ export default function App() {
       processQueue();
     };
     const goOffline = () => setIsOnline(false);
+    const showUpload = (e) => {
+      setPhotoUpload(e.detail.active ? e.detail : null);
+      if (e.detail.percent > 0) setIsOnline(true); // it's moving, so there is signal
+    };
     window.addEventListener("online", goOnline);
     window.addEventListener("offline", goOffline);
     window.addEventListener("server-unreachable", goOffline);
+    window.addEventListener("photo-saved", processQueue);
+    window.addEventListener("photo-upload", showUpload);
+    if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {}); // ask not to have saved photos cleaned up
     queueCount().then(setPendingSync);
     processQueue();
     const interval = setInterval(processQueue, 15000);
@@ -339,6 +327,8 @@ export default function App() {
       window.removeEventListener("online", goOnline);
       window.removeEventListener("offline", goOffline);
       window.removeEventListener("server-unreachable", goOffline);
+      window.removeEventListener("photo-saved", processQueue);
+      window.removeEventListener("photo-upload", showUpload);
       clearInterval(interval);
     };
   }, [processQueue]);
@@ -451,7 +441,7 @@ export default function App() {
   };
 
   const claimDelivery = async (id, driverId, helperIds) => {
-    const ok = await withTimeout(runClaimDelivery(id, driverId, helperIds), 15000); // throws offline → DriverApp queues it
+    const ok = await attempt(runClaimDelivery(id, driverId, helperIds), 12000); // throws offline → DriverApp queues it
     loadAll();
     return ok;
   };
@@ -515,16 +505,26 @@ export default function App() {
   };
 
   const updateStatus = async (id, status, ctx) => {
-    await withTimeout(runUpdateStatus(id, status, ctx), 15000); // throws offline → DriverApp queues it
+    await attempt(runUpdateStatus(id, status, ctx), 12000); // throws offline → DriverApp queues it
     loadAll();
+  };
+
+  // A live save with a deadline for the screen. The request itself is remembered
+  // until it really ends, so the saved copy is never sent on top of it.
+  const attempt = (promise, ms) => {
+    openCalls.current.add(promise);
+    const forget = () => openCalls.current.delete(promise);
+    promise.then(forget, forget);
+    return withTimeout(promise, ms);
   };
 
   // Tries the server; with no signal (or a photo still waiting on the device)
   // it saves the action on this device to send later. Returns true if sent.
-  const sendOrQueue = async (actionName, run, args) => {
+  const sendOrQueue = async (actionName, run, rawArgs) => {
+    const args = withUploadedLinks(rawArgs);
     try {
       if (!navigator.onLine || hasPendingPhoto(args)) throw new Error("offline");
-      await withTimeout(run(...args), 20000);
+      await attempt(run(...args), 12000);
       loadAll();
       return true;
     } catch (e) {
@@ -542,29 +542,45 @@ export default function App() {
   // the admins. Safe to run twice: the same event is never logged again.
   const runReceiptCheck = async (id, check, ctx) => {
     const log = async (event_type, detail) => {
-      const { data: seen, error } = await supabase.from("delivery_events").select("id").eq("delivery_id", id).eq("event_type", event_type).eq("detail", detail).limit(1);
+      const { data: past, error } = await supabase.from("delivery_events").select("event_type, detail, created_at").eq("delivery_id", id).in("event_type", ["receipt_ok", "receipt_mismatch", "receipt_override"]);
       if (error) throw error;
-      if (seen && seen.length) return;
+      const last = (past || []).sort((a, b) => new Date(b.created_at) - new Date(a.created_at))[0];
+      if (last && last.event_type === event_type && last.detail === detail) return; // this exact check was just saved
       const { error: e2 } = await supabase.from("delivery_events").insert({ driver_id: ctx.driver_id, customer_id: ctx.customer_id, delivery_id: id, event_type, detail, event_date: today() });
       if (e2) throw e2;
     };
-    const save = async (row) => {
-      const { error } = await supabase.from("deliveries").update(row).eq("id", id);
-      if (error) throw error;
-    };
-    await save({ receipt_url: check.photos[0] || null, payment_collected: check.paid || 0 });
+    const { error } = await supabase.from("deliveries").update({ payment_collected: check.paid || 0 }).eq("id", id);
+    if (error) throw error;
     if (check.override) return log("receipt_override", check.detail);
     await log(check.ok ? "receipt_ok" : "receipt_mismatch", check.detail);
   };
 
+  // Attaches the receipt photos to the delivery
+  const runReceiptPhotos = async (id, photos) => {
+    if (!photos.length) return;
+    let { error } = await supabase.from("deliveries").update({ receipt_url: photos[0], receipt_urls: photos }).eq("id", id);
+    if (error && /receipt_urls/i.test(error.message || "")) {
+      // receipt_urls column missing on this database: save the first one
+      ({ error } = await supabase.from("deliveries").update({ receipt_url: photos[0] }).eq("id", id));
+    }
+    if (error) throw error;
+  };
+
+  // The amount and any alert go first because they're tiny. The photos follow.
   const saveReceiptCheck = async (id, check, ctx) => {
-    try {
-      await sendOrQueue("receiptCheck", runReceiptCheck, [id, check, ctx]);
-    } catch (e) {
-      // Never lose a receipt over a server error — keep it and retry
-      console.warn("Receipt check not saved yet:", e.message);
-      await queueAction("receiptCheck", [id, check, ctx]);
-      setPendingSync(await queueCount());
+    const steps = [
+      ["receiptCheck", runReceiptCheck, [id, { paid: check.paid, ok: check.ok, override: check.override, detail: check.detail }, ctx]],
+      ["receiptPhotos", runReceiptPhotos, [id, check.photos]],
+    ];
+    for (const [name, run, args] of steps) {
+      try {
+        await sendOrQueue(name, run, args);
+      } catch (e) {
+        // Never lose a receipt over a server error: keep it and retry
+        console.warn("Receipt not saved yet:", e.message);
+        await queueAction(name, args);
+        setPendingSync(await queueCount());
+      }
     }
   };
 
@@ -601,11 +617,12 @@ export default function App() {
     await logEvent({ driver_id: ctx.driver_id, customer_id: ctx.customer_id, delivery_id: id, event_type: "partial_delivered", detail: ctx.opId || null });
   };
 
-  const submitPartialDelivery = async (id, addedCrates, newPhotos, crateExchange, ctx) => {
+  const submitPartialDelivery = async (id, addedCrates, rawPhotos, crateExchange, ctx) => {
+    const newPhotos = withUploadedLinks(rawPhotos);
     const opCtx = { ...ctx, opId: ctx.opId || `p-${Date.now()}-${Math.random().toString(36).slice(2, 8)}` };
     try {
       if (!navigator.onLine || hasPendingPhoto(newPhotos)) throw new Error("offline");
-      await withTimeout(runSubmitPartial(id, addedCrates, newPhotos, crateExchange, opCtx), 20000);
+      await attempt(runSubmitPartial(id, addedCrates, newPhotos, crateExchange, opCtx), 12000);
       loadAll();
     } catch (e) {
       // No signal — save on the device, show it as done, sync later
@@ -665,11 +682,12 @@ export default function App() {
     await logEvent({ driver_id: ctx.driver_id, customer_id: ctx.customer_id, delivery_id: id, event_type: "delivered" });
   };
 
-  const markDelivered = async (...args) => {
+  const markDelivered = async (...rawArgs) => {
+    const args = withUploadedLinks(rawArgs);
     const [id, addedCrates, photoUrls] = args;
     try {
       if (!navigator.onLine || hasPendingPhoto(args)) throw new Error("offline");
-      await withTimeout(runMarkDelivered(...args), 20000);
+      await attempt(runMarkDelivered(...args), 12000);
       loadAll();
     } catch (e) {
       // No signal — save on the device, show it as delivered, sync later
@@ -737,11 +755,17 @@ export default function App() {
   // feed into the stock math itself. Shared once-a-day across all drivers.
   // Records a payment a customer makes later, paying down their outstanding
   // balance. Photo proof required.
-  const recordPayment = async (customerId, amount, photoUrl, note) => {
+  const runRecordPayment = async (customerId, amount, photoUrl, note) => {
+    if (photoUrl) {
+      const { data: seen, error: se } = await supabase.from("customer_payments").select("id").eq("photo_url", photoUrl).limit(1);
+      if (se) throw se;
+      if (seen && seen.length) return; // already saved by an earlier try
+    }
     const { error } = await supabase.from("customer_payments").insert({ customer_id: customerId, amount, photo_url: photoUrl, note: note || null });
-    if (error) alert("Could not save: " + error.message);
-    else loadAll();
+    if (error) throw error;
   };
+  const recordPayment = (...args) =>
+    sendOrQueue("recordPayment", runRecordPayment, args).catch((e) => alert("Could not save: " + e.message));
 
   // A driver's warehouse count — morning (start of shift) or evening (end of
   // shift), split by egg size. Just a reference reading, doesn't feed into
@@ -964,7 +988,7 @@ export default function App() {
             {pendingSync > 0 && ` (${pendingSync} waiting)`}
           </div>
         )}
-        {isOnline && pendingSync > 0 && (
+        {isOnline && (photoUpload || pendingSync > 0) && (
           <div
             style={{
               background: T.greenBg,
@@ -976,7 +1000,16 @@ export default function App() {
               marginBottom: 14,
             }}
           >
-            Syncing {pendingSync} saved action{pendingSync !== 1 ? "s" : ""}…
+            {photoUpload ? (
+              <>
+                Uploading photo {photoUpload.number} of {photoUpload.total} ({photoUpload.percent}%). Keep the app open.
+                <div style={{ height: 6, borderRadius: 3, background: "#C5E28F", marginTop: 8, overflow: "hidden" }}>
+                  <div style={{ width: `${photoUpload.percent}%`, height: "100%", background: T.green, transition: "width 0.3s" }} />
+                </div>
+              </>
+            ) : (
+              `Sending ${pendingSync} saved update${pendingSync !== 1 ? "s" : ""}…`
+            )}
           </div>
         )}
 

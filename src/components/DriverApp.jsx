@@ -1,6 +1,6 @@
 import { useState, useEffect, useRef, useCallback } from "react";
 import { T, Btn, Tag, NumInput, MediaCapture, SignaturePad, fmtQty } from "./ui";
-import { uploadPhoto } from "../supabase";
+import { uploadPhoto } from "../photoUploader";
 import { tagAsDriver } from "../notifications";
 import { queueAction, looksOffline, hasPendingPhoto } from "../offlineQueue";
 import { naira } from "../receiptCheck";
@@ -739,7 +739,7 @@ export default function DriverApp({
 
                 {hasPendingPhoto([stopPhotos, signatureUrl]) && (
                   <div style={{ fontSize: 13, color: "#2F5E14", fontWeight: 700, marginBottom: 10, textAlign: "center", lineHeight: 1.4 }}>
-                    Photos are saved on this device. You can finish the stop now, they upload when signal is back.
+                    Photos are saved on this device. You can finish the stop now, they upload by themselves.
                   </div>
                 )}
                 <Btn

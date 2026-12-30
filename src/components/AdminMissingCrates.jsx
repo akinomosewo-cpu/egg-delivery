@@ -1,5 +1,6 @@
 import { useState } from "react";
-import { supabase, uploadPhoto } from "../supabase";
+import { supabase } from "../supabase";
+import { uploadPhoto } from "../photoUploader";
 import { T, Btn, Tag, NumInput, MediaCapture, fmtDateTime } from "./ui";
 
 export default function AdminMissingCrates({ customers, drivers, openDebts, collectMissingCrates, allDeliveries, collectEmptyCrates }) {

@@ -1,6 +1,7 @@
 import { useState, useEffect, useRef } from "react";
 import "leaflet/dist/leaflet.css";
 import L from "leaflet";
+import ReceiptPhotos from "./ReceiptPhotos";
 import { T, Tag, fmtQty, fmtDateTime } from "./ui";
 import { getRoute } from "../routing";
 
@@ -407,9 +408,7 @@ export default function AdminDashboard({ drivers, customers, helpers, deliveries
                         {d.receipt_url && (
                           <div style={{ marginBottom: 14 }}>
                             <div style={{ fontSize: 11, color: T.mute, fontWeight: 700, marginBottom: 6 }}>RECEIPT</div>
-                            <a href={d.receipt_url} target="_blank" rel="noreferrer">
-                              <img src={d.receipt_url} alt="receipt" style={{ width: 90, height: 90, objectFit: "cover", borderRadius: 8, border: `1.5px solid ${T.line}` }} />
-                            </a>
+                            <ReceiptPhotos delivery={d} size={90} />
                           </div>
                         )}
 

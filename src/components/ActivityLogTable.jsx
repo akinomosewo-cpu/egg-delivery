@@ -1,4 +1,5 @@
 import { useState } from "react";
+import ReceiptPhotos from "./ReceiptPhotos";
 import { T, Tag, fmtQty } from "./ui";
 import { supabase } from "../supabase";
 
@@ -260,9 +261,7 @@ export default function ActivityLogTable({ events, drivers, customers, showAccou
                           </a>
                         )}
                         {d.receipt_url && (
-                          <a href={d.receipt_url} target="_blank" rel="noreferrer">
-                            <img src={d.receipt_url} alt="receipt" style={{ width: 48, height: 48, objectFit: "cover", borderRadius: 6, border: `1px solid ${T.line}` }} />
-                          </a>
+                          <ReceiptPhotos delivery={d} size={48} />
                         )}
                       </div>
                     </div>

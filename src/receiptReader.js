@@ -5,7 +5,7 @@
 // Never throws and never hangs: worst case it answers { amount: null } and the
 // amount the driver typed is used on its own.
 import { registerPlugin } from "@capacitor/core";
-import { parseReceiptText, parseReceiptStatus } from "./receiptCheck";
+import { parseReceiptText, parseReceiptStatus, parseReceiptRef } from "./receiptCheck";
 
 const NOTHING = { amount: null, source: null, status: "unknown" };
 const TextRecognition = registerPlugin("TextRecognition");
@@ -94,7 +94,7 @@ export function warmUpReader() {
   if (!hasMLKit()) getWorker().catch((e) => console.warn("On-device reader not available:", e && e.message));
 }
 
-const understand = (text, due, source) => ({ amount: parseReceiptText(text, due), status: parseReceiptStatus(text), source });
+const understand = (text, due, source) => ({ amount: parseReceiptText(text, due), status: parseReceiptStatus(text), ref: parseReceiptRef(text), source });
 
 export async function readReceipt(blob, { due }) {
   if (hasMLKit()) {

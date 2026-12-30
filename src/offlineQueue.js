@@ -94,12 +94,20 @@ export async function savePendingPhoto(file) {
   });
 }
 
-export async function getPendingPhotos() {
+export async function getPendingPhotoIds() {
   const db = await openPhotoDB();
   return new Promise((resolve, reject) => {
-    const tx = db.transaction(PHOTO_STORE, "readonly");
-    const req = tx.objectStore(PHOTO_STORE).getAll();
-    req.onsuccess = () => resolve(req.result || []);
+    const req = db.transaction(PHOTO_STORE, "readonly").objectStore(PHOTO_STORE).getAllKeys();
+    req.onsuccess = () => resolve(req.result || []); // names start with the time, so oldest first
+    req.onerror = () => reject(req.error);
+  });
+}
+
+export async function getPendingPhoto(id) {
+  const db = await openPhotoDB();
+  return new Promise((resolve, reject) => {
+    const req = db.transaction(PHOTO_STORE, "readonly").objectStore(PHOTO_STORE).get(id);
+    req.onsuccess = () => resolve(req.result || null);
     req.onerror = () => reject(req.error);
   });
 }

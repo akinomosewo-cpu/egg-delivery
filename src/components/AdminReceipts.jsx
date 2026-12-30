@@ -1,5 +1,6 @@
 import { useState, useEffect } from "react";
 import { T } from "./ui";
+import ReceiptPhotos from "./ReceiptPhotos";
 import { supabase } from "../supabase";
 
 const toLocalISO = (d) => d.toLocaleDateString("en-CA");
@@ -30,7 +31,7 @@ export default function AdminReceipts({ customers }) {
 
     supabase
       .from("deliveries")
-      .select("id, customer_id, delivery_date, payment_collected, price_due, receipt_url, status")
+      .select("*")
       .eq("delivery_date", dateStr)
       .not("receipt_url", "is", null)
       .order("customer_id", { ascending: true })
@@ -101,7 +102,6 @@ export default function AdminReceipts({ customers }) {
       ) : (
         <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
           {rows.map((d) => {
-            const photo = d.receipt_url && !d.receipt_url.startsWith("pending://") ? d.receipt_url : null;
             const paid = Number(d.payment_collected || 0);
             const wrong = paid > 0 && Number(d.price_due || 0) > 0 && paid !== Number(d.price_due);
             return (
@@ -115,17 +115,7 @@ export default function AdminReceipts({ customers }) {
                     {wrong && <div style={{ fontSize: 12, fontWeight: 700, color: T.red }}>Price &#8358;{fmtMoney(d.price_due)}</div>}
                   </div>
                 </div>
-                {photo ? (
-                  <a href={photo} target="_blank" rel="noreferrer">
-                    <img
-                      src={photo}
-                      alt="Receipt"
-                      style={{ width: 80, height: 80, objectFit: "cover", borderRadius: 8, border: "1.5px solid #e0e0d8" }}
-                    />
-                  </a>
-                ) : (
-                  <div style={{ fontSize: 12, color: "#aaa" }}>No receipt photo</div>
-                )}
+                <ReceiptPhotos delivery={d} size={80} />
               </div>
             );
           })}

@@ -54,28 +54,70 @@ export function parseReceiptStatus(text) {
   return "unknown";
 }
 
+// The long reference / session number on a receipt. Two photos with the same one
+// are the same transfer.
+export function parseReceiptRef(text) {
+  const words = String(text || "").toUpperCase().match(/[A-Z0-9]{14,}/g) || [];
+  const good = words.filter((w) => (w.match(/\d/g) || []).length >= 8);
+  return good.sort((a, b) => b.length - a.length)[0] || null;
+}
+
 const gap = (paid, due) => `${naira(Math.abs(paid - due))} ${paid < due ? "short" : "too much"}`;
 
-// Compares what the driver typed and what was read off the photo to the price.
-//   typed — number the driver entered
-//   reading — { amount, status, source: "mlkit" | "backup" | null }
-export function judgeReceipt({ due, typed, reading }) {
-  const price = Math.round(Number(due || 0));
-  const said = Math.round(Number(typed || 0));
-  const read = reading && reading.amount ? Math.round(reading.amount) : null;
-  const stop = "Don't offload yet. Call the boss.";
+export const receiptTotal = (receipts) => receipts.reduce((sum, r) => sum + Math.round(Number(r.typed || 0)), 0);
 
-  if (reading && (reading.status === "failed" || reading.status === "pending")) {
-    return { ok: false, paid: 0, headline: `This transfer is ${reading.status}, not completed.`, action: stop, detail: `Receipt says the transfer is ${reading.status}. Price is ${naira(price)}.` };
+// Compares what the driver typed and what was read off each photo to the price.
+//   receipts: [{ typed, reading: { amount, status, ref, source } | null }]
+export function judgeReceipts({ due, receipts }) {
+  const price = Math.round(Number(due || 0));
+  const said = receiptTotal(receipts);
+  const many = receipts.length > 1;
+  const stop = "Don't offload yet. Call the boss.";
+  const list = many ? ` in ${receipts.length} receipts (${receipts.map((r) => naira(r.typed)).join(" + ")})` : "";
+  const name = (i) => (many ? `Receipt ${i + 1}` : "This transfer");
+
+  const bad = receipts.findIndex((r) => r.reading && (r.reading.status === "failed" || r.reading.status === "pending"));
+  if (bad >= 0) {
+    const status = receipts[bad].reading.status;
+    const paid = receiptTotal(receipts.filter((_, i) => i !== bad));
+    return { ok: false, paid, headline: `${name(bad)} is ${status}, not completed.`, action: stop, detail: `${many ? `Receipt ${bad + 1} of ${receipts.length}` : "Receipt"} says the transfer is ${status}. Price is ${naira(price)}.` };
   }
+
+  for (let i = 1; i < receipts.length; i++) {
+    const ref = receipts[i].reading && receipts[i].reading.ref;
+    const j = ref ? receipts.findIndex((r, k) => k < i && r.reading && r.reading.ref === ref) : -1;
+    if (j >= 0) {
+      const paid = receiptTotal(receipts.filter((_, k) => k !== i));
+      return { ok: false, paid, headline: `Receipts ${j + 1} and ${i + 1} are the same transfer.`, action: `Remove one and check again.`, detail: `Same receipt used twice (receipts ${j + 1} and ${i + 1}). Without the copy: ${naira(paid)}. Price is ${naira(price)}.` };
+    }
+  }
+
   if (price <= 0) {
-    return { ok: true, paid: said, detail: `Receipt for ${naira(said)}. No price was set for this stop.` };
+    return { ok: true, paid: said, detail: `Paid ${naira(said)}${list}. No price was set for this stop.` };
   }
   if (said !== price) {
-    return { ok: false, paid: said, headline: `${gap(said, price)}.`, action: stop, detail: `Customer paid ${naira(said)}, price is ${naira(price)} (${gap(said, price)}).` };
+    return { ok: false, paid: said, headline: `${gap(said, price)}.`, action: stop, detail: `Customer paid ${naira(said)}${list}, price is ${naira(price)} (${gap(said, price)}).` };
   }
-  if (read && read !== price) {
-    return { ok: false, paid: read, headline: `The photo shows ${naira(read)}. That's ${gap(read, price)}.`, action: stop, detail: `Photo shows ${naira(read)} but driver typed ${naira(said)}. Price is ${naira(price)} (${gap(read, price)}).` };
+
+  // The ₦ sign is sometimes read as an 8, turning ₦40,000 into 840,000. If that
+  // is the only difference from what the driver typed, it's the same amount.
+  const reads = receipts.map((r) => {
+    if (!r.reading || !r.reading.amount) return null;
+    const read = Math.round(r.reading.amount);
+    const typed = Math.round(Number(r.typed));
+    return String(read) === `8${typed}` ? typed : read;
+  });
+  const off = receipts.findIndex((r, i) => reads[i] && reads[i] !== Math.round(Number(r.typed)));
+  if (off >= 0) {
+    const paid = receipts.reduce((sum, r, i) => sum + (reads[i] || Math.round(Number(r.typed))), 0);
+    if (paid !== price) {
+      const what = many ? `Receipt ${off + 1} shows ${naira(reads[off])}, not ${naira(receipts[off].typed)}. The total is` : `The photo shows ${naira(reads[off])}. That's`;
+      return { ok: false, paid, headline: `${what} ${gap(paid, price)}.`, action: stop, detail: `${many ? `Receipt ${off + 1} of ${receipts.length}` : "Photo"} shows ${naira(reads[off])} but driver typed ${naira(receipts[off].typed)}. Price is ${naira(price)} (${gap(paid, price)}).` };
+    }
   }
-  return { ok: true, paid: said, detail: read ? `Paid ${naira(said)}, matches the price.` : `Driver typed ${naira(said)}, matches the price. Photo couldn't be read, please look at it.` };
+
+  const unread = reads.map((r, i) => (r ? null : i + 1)).filter(Boolean);
+  if (!unread.length) return { ok: true, paid: said, detail: `Paid ${naira(said)}${list}, matches the price.` };
+  const which = many ? `Photo ${unread.join(", ")}` : "Photo";
+  return { ok: true, paid: said, detail: `Driver typed ${naira(said)}${list}, matches the price. ${which} couldn't be read, please look at it.` };
 }

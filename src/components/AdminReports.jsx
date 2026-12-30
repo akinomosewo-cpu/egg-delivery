@@ -1,5 +1,6 @@
 import { useState, useEffect, useCallback } from "react";
 import { supabase } from "../supabase";
+import ReceiptPhotos from "./ReceiptPhotos";
 import { T, Tag, fmtQty } from "./ui";
 
 const monthLabel = (ym) => {
@@ -203,9 +204,7 @@ export default function AdminReports({ drivers, customers, helpers }) {
                                 </a>
                               )}
                               {r.receipt_url && (
-                                <a href={r.receipt_url} target="_blank" rel="noreferrer">
-                                  <img src={r.receipt_url} alt="receipt" style={{ width: 48, height: 48, objectFit: "cover", borderRadius: 6, border: `1px solid ${T.line}` }} />
-                                </a>
+                                <ReceiptPhotos delivery={r} size={48} />
                               )}
                             </div>
                           </div>

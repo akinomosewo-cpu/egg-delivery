@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { T, Btn, Tag, NumInput, TextInput, MediaCapture } from "./ui";
-import { uploadPhoto } from "../supabase";
+import { uploadPhoto } from "../photoUploader";
 
 export default function AdminBalances({ customers, allDeliveries, customerPayments, recordPayment }) {
   const [expandedId, setExpandedId] = useState(null);

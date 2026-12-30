@@ -1,4 +1,5 @@
 import { useState } from "react";
+import ReceiptPhotos from "./ReceiptPhotos";
 import { T, Tag, fmtQty, fmtTime, fmtDateTime } from "./ui";
 
 const money = (n) => `₦${Number(n || 0).toLocaleString("en-NG")}`;
@@ -232,9 +233,7 @@ export default function AdminDayList({ drivers, customers, helpers, deliveries, 
                   {d.receipt_url && !d.receipt_url.startsWith("pending://") && (
                     <div style={{ marginBottom: 10 }}>
                       <div style={{ fontSize: 11, color: T.mute, fontWeight: 700, marginBottom: 4 }}>RECEIPT</div>
-                      <a href={d.receipt_url} target="_blank" rel="noreferrer">
-                        <img src={d.receipt_url} alt="receipt" style={{ width: 70, height: 70, objectFit: "cover", borderRadius: 8, border: `1.5px solid ${T.line}` }} />
-                      </a>
+                      <ReceiptPhotos delivery={d} />
                     </div>
                   )}
 
