@@ -18,6 +18,10 @@ android {
     }
     buildTypes {
         release {
+            // Same key the tablets' current app was installed with (this PC's own
+            // Android Studio key), so updates install over it without uninstalling.
+            // Not for the Play Store.
+            signingConfig signingConfigs.debug
             minifyEnabled false
             proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
         }

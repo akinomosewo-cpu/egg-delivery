@@ -9,6 +9,7 @@
     "lint": "oxlint",
     "preview": "vite preview",
     "ios": "vite build && cap sync ios && node scripts/ios-setup.mjs && cap open ios",
+    "send-update": "vite build && npx hotcodepush release create --private-key-path hotcodepush-private-key.pem",
     "android": "vite build && cap sync android && cap open android"
   },
   "dependencies": {
@@ -21,8 +22,6 @@
     "@capacitor/filesystem": "^8.1.7",
     "@capacitor/ios": "^8.5.0",
     "@capacitor/push-notifications": "^8.1.2",
-    "@capgo/capacitor-updater": "^8.51.15",
-    "@capgo/cli": "^8.51.0",
     "@supabase/supabase-js": "^2.110.8",
     "leaflet": "^1.9.4",
     "react": "^19.2.7",

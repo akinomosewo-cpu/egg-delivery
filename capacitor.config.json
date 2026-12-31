@@ -4,9 +4,6 @@
   "webDir": "dist",
   "backgroundColor": "#F4F7EE",
   "plugins": {
-    "CapacitorUpdater": {
-      "appId": "com.cosng.cosng"
-    },
     "PushNotifications": {
       "presentationOptions": [
         "banner",
@@ -21,7 +18,7 @@
       "@capacitor/camera",
       "@capacitor/filesystem",
       "@capacitor/push-notifications",
-      "@capgo/capacitor-updater"
+      "@hotcodepush/capacitor-live-updates"
     ]
   },
   "android": {
@@ -30,7 +27,7 @@
       "@capacitor/camera",
       "@capacitor/filesystem",
       "@capacitor/push-notifications",
-      "@capgo/capacitor-updater"
+      "@hotcodepush/capacitor-live-updates"
     ]
   }
 }

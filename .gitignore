@@ -25,3 +25,6 @@ dist-ssr
 ios/
 ios/
 ios/
+
+# Signs live updates. Never put this on GitHub; keep a backup.
+hotcodepush-private-key.pem
