@@ -9,6 +9,17 @@
   },
   "ios": {
     "includePlugins": [
+      "@aparajita/capacitor-biometric-auth",
+      "@capacitor/camera",
+      "@capacitor/filesystem",
+      "@capacitor/push-notifications",
+      "@capgo/capacitor-updater",
+      "onesignal-cordova-plugin"
+    ]
+  },
+  "android": {
+    "includePlugins": [
+      "@capacitor-mlkit/text-recognition",
       "@capacitor/camera",
       "@capacitor/filesystem",
       "@capacitor/push-notifications",

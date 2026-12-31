@@ -104,9 +104,32 @@ export function parseReceiptRefs(text) {
 
 const refsOf = (r) => (r.reading && (r.reading.refs || (r.reading.ref ? [r.reading.ref] : []))) || [];
 
+// Two photos of the same receipt, each read on its own → one answer
+export function mergeReadings(a, b) {
+  if (!a || !b) return a || b || null;
+  const status = [a, b].map((r) => r.status).find((x) => x === "failed" || x === "pending") || (a.status === "successful" ? a.status : b.status);
+  const refs = [...new Set([...(a.refs || []), ...(b.refs || [])])];
+  const seen = [...new Set([...(a.seen || []), ...(b.seen || []), a.amount, b.amount].filter(Boolean))];
+  const both = { ...a, status, refs, seen };
+  if (a.amount && a.amount === b.amount) return { ...both, sure: true };
+  if (a.sure && b.sure) return { ...both, sure: false }; // they disagree: trust neither
+  if (b.sure) return { ...both, amount: b.amount, sure: true };
+  if (a.sure) return both;
+  return { ...both, amount: a.amount || b.amount, sure: false };
+}
+
 const gap = (paid, due) => `${naira(Math.abs(paid - due))} ${paid < due ? "short" : "too much"}`;
 
 export const receiptTotal = (receipts) => receipts.reduce((sum, r) => sum + Math.round(Number(r.typed || 0)), 0);
+
+// An admin turned the scanner off for this stop. Nothing blocks the driver, but
+// the admins still hear about it if the amount typed doesn't match the price.
+export function judgeWithoutScanner({ due, receipts }) {
+  const price = Math.round(Number(due || 0));
+  const paid = receiptTotal(receipts);
+  const ok = price <= 0 || paid === price;
+  return { ok, paid, detail: `Scanner turned off by admin. Driver typed ${naira(paid)}. ${price <= 0 ? "No price was set for this stop." : ok ? "Matches the price." : `Price is ${naira(price)} (${gap(paid, price)}).`}` };
+}
 
 // Compares what the driver typed and what was read off each photo to the price.
 //   receipts: [{ typed, reading: { amount, status, ref, source } | null }]

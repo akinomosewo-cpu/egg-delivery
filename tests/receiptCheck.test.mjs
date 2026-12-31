@@ -1,7 +1,7 @@
 // Run with: node --test tests/
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { parseReceiptText, parseReceiptStatus, parseReceiptRefs, judgeReceipts, countVotes, amountsInLine } from "../src/receiptCheck.js";
+import { parseReceiptText, parseReceiptStatus, parseReceiptRefs, judgeReceipts, countVotes, amountsInLine, mergeReadings, judgeWithoutScanner } from "../src/receiptCheck.js";
 
 const receipts = [
   ["plain naira", "OPay\nTransaction Receipt\n₦160,000.00\nSuccessful\nRecipient 8031234567\nFee ₦50.00", 160000],
@@ -91,3 +91,14 @@ test("an unsure reading never blocks, but the admins are told", () => {
 });
 test("front of the number cut off", () => assert.equal(one(2386400, "2386400", read(386400, { sure: true })).ok, true));
 test("a missing zero is still caught", () => assert.equal(one(200000, "200000", read(20000, { sure: true })).ok, false));
+
+const r2 = (amount, sure, more = {}) => ({ amount, sure, seen: amount ? [amount] : [], refs: [], status: "unknown", ...more });
+test("two photos: one clear one is enough", () => { const m = mergeReadings(r2(null, false), r2(5000, true)); assert.equal(m.amount, 5000); assert.equal(m.sure, true); });
+test("two photos: both unsure but the same", () => assert.equal(mergeReadings(r2(5000, false), r2(5000, false)).sure, true));
+test("two photos: they disagree, so no false alarm", () => {
+  const m = mergeReadings(r2(5000, true), r2(9000, true));
+  assert.equal(m.sure, false); assert.equal(one(9000, "9000", m).ok, true);
+});
+test("two photos: failed on either one counts", () => assert.equal(mergeReadings(r2(5000, true, { status: "successful" }), r2(null, false, { status: "failed" })).status, "failed"));
+test("scanner off: right amount", () => assert.equal(judgeWithoutScanner({ due: 5000, receipts: [{ typed: "3000" }, { typed: "2000" }] }).ok, true));
+test("scanner off: short is reported", () => { const v = judgeWithoutScanner({ due: 5000, receipts: [{ typed: "3000" }] }); assert.equal(v.ok, false); assert.match(v.detail, /turned off by admin.*₦2,000 short/); });

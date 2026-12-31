@@ -7,6 +7,7 @@ import App from "./App.jsx";
 import TrackingPage from "./TrackingPage.jsx";
 import "./index.css";
 import { initNotifications } from "./notifications";
+import { loadAdminTabs } from "./adminTabs";
 
 const isNativeApp = !!(window.Capacitor && window.Capacitor.isNativePlatform && window.Capacitor.isNativePlatform());
 if ("serviceWorker" in navigator) {
@@ -20,7 +21,7 @@ if ("serviceWorker" in navigator) {
         await navigator.serviceWorker.register("/sw.js");
         const reg = await navigator.serviceWorker.ready;
         // Load the on-device receipt reader's code too, then save everything
-        await import("tesseract.js").catch(() => {});
+        await Promise.all([import("tesseract.js"), loadAdminTabs()]).catch(() => {});
         const urls = performance.getEntriesByType("resource").map((r) => r.name).filter((u) => u.startsWith(window.location.origin) && !u.includes("/api/"));
         reg.active.postMessage({ type: "save-for-offline", urls });
       } catch (err) {
@@ -29,6 +30,16 @@ if ("serviceWorker" in navigator) {
     });
   }
 }
+
+// Once the app is open and idle, get the admin screens ready so they open at once
+setTimeout(() => loadAdminTabs().catch(() => {}), 2500);
+// The website was updated while this page was open: its old files are gone, reload
+window.addEventListener("vite:preloadError", (e) => {
+  if (!navigator.onLine || Date.now() - Number(sessionStorage.getItem("reloadedAt") || 0) < 60000) return;
+  e.preventDefault();
+  sessionStorage.setItem("reloadedAt", String(Date.now()));
+  window.location.reload();
+});
 
 initNotifications();
 

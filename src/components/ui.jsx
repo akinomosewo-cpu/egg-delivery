@@ -197,18 +197,25 @@ export const CameraIcon = (
   </svg>
 );
 
-// Opens the camera, saves the photo, and hands back its link and the file.
-export function usePhotoTaker(upload, onPhoto) {
+const isNative = () => !!(window.Capacitor && window.Capacitor.isNativePlatform && window.Capacitor.isNativePlatform());
+
+// Opens the camera, saves what was taken, and hands back [{ url, file }].
+// take(2) asks for two photos in a row. Fewer can come back (cancelled halfway,
+// or on the iPhone website, which only allows one at a time).
+export function usePhotoTaker(upload, onPhotos, hint) {
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState(null);
-  const [cameraOpen, setCameraOpen] = useState(false);
+  const [cameraOpen, setCameraOpen] = useState(0); // how many photos it was opened for
+  const wanted = useRef(1);
 
-  const savePhoto = async (getFile) => {
+  const save = async (getFiles) => {
     setBusy(true);
     try {
-      const file = await getFile();
-      if (!file) return; // cancelled
-      onPhoto(await upload(file), file);
+      const files = await getFiles();
+      if (!files.length) return; // cancelled
+      const taken = [];
+      for (const file of files) taken.push({ url: await upload(file), file });
+      onPhotos(taken);
     } catch (ex) {
       setErr(ex.message || "Camera failed. Check permissions and try again.");
       console.error(ex);
@@ -217,24 +224,37 @@ export function usePhotoTaker(upload, onPhoto) {
     }
   };
 
-  const take = () => {
+  const withDeviceCamera = () => save(async () => {
+    const files = [];
+    while (files.length < (isNative() ? wanted.current : 1)) {
+      const file = await takePhotoWithCapacitor();
+      if (!file) break;
+      files.push(file);
+    }
+    return files;
+  });
+
+  const take = (count = 1) => {
     if (busy) return;
+    wanted.current = count;
     setErr(null);
-    if (canUseInAppCamera()) setCameraOpen(true);
-    else savePhoto(takePhotoWithCapacitor);
+    if (canUseInAppCamera()) setCameraOpen(count);
+    else withDeviceCamera();
   };
 
   const cameraFailed = (e) => {
-    setCameraOpen(false);
+    setCameraOpen(0);
     if (e && (e.name === "NotAllowedError" || e.name === "SecurityError")) {
       setErr("Camera is turned off for this app. Turn it on in the tablet's settings: Apps, this app, Permissions, Camera.");
-    } else savePhoto(takePhotoWithCapacitor);
+    } else withDeviceCamera();
   };
 
   const camera = cameraOpen ? (
     <InAppCamera
-      onPhoto={(file) => { setCameraOpen(false); savePhoto(async () => file); }}
-      onCancel={() => setCameraOpen(false)}
+      count={cameraOpen}
+      hint={hint}
+      onPhotos={(files) => { setCameraOpen(0); save(async () => files); }}
+      onCancel={() => setCameraOpen(0)}
       onFail={cameraFailed}
     />
   ) : null;
@@ -250,7 +270,7 @@ export const forgetPhoto = (url) => { if (isPendingUrl(url)) removePendingPhoto(
 export const MediaCapture = ({ photos, onAddPhoto, onRemovePhoto, upload, maxPhotos = 5, label = "Photos" }) => {
   const [previews, setPreviews] = useState({}); // photos waiting on this device have no web link yet
   const atMax = photos.length >= maxPhotos;
-  const { take, busy: busyPhoto, err, camera } = usePhotoTaker(upload, (url, file) => {
+  const { take, busy: busyPhoto, err, camera } = usePhotoTaker(upload, ([{ url, file }]) => {
     if (isPendingUrl(url)) setPreviews((p) => ({ ...p, [url]: URL.createObjectURL(file) }));
     onAddPhoto(url);
   });
@@ -317,7 +337,7 @@ export const MediaCapture = ({ photos, onAddPhoto, onRemovePhoto, upload, maxPho
 
       {/* Take photo */}
       <button
-        onClick={take}
+        onClick={() => take()}
         disabled={busyPhoto || atMax}
         className="btn-soft"
         style={{

@@ -5,8 +5,8 @@
 // Never throws and never hangs: worst case it answers { amount: null } and the
 // amount the driver typed is used on its own.
 import { registerPlugin } from "@capacitor/core";
-import { amountsInLine, countVotes, parseReceiptText, parseReceiptStatus, parseReceiptRefs } from "./receiptCheck";
-import { openPhoto, resize, turn, evenOut, closeUp } from "./photoCleaner";
+import { amountsInLine, countVotes, mergeReadings, parseReceiptText, parseReceiptStatus, parseReceiptRefs } from "./receiptCheck";
+import { openPhoto, resize, turn, evenOut, closeUp, photoQuality } from "./photoCleaner";
 
 const NOTHING = { amount: null, sure: false, seen: [], refs: [], source: null, status: "unknown" };
 const TextRecognition = registerPlugin("TextRecognition");
@@ -104,18 +104,25 @@ async function studyPage(photo, due, { pieces, looks, plainToo }) {
   const texts = pages.map(rowsFrom);
   const line = pages.map(amountPiece).find(Boolean);
   const votes = texts.map((t) => ({ value: parseReceiptText(t, due), marked: false }));
-  if (line) for (const look of looks) votes.push(bestAmount((await pieces(closeUp(photo, line, look), true)).map((p) => p.text).join(" ")));
+  if (line) {
+    for (const look of looks) {
+      votes.push(bestAmount((await pieces(closeUp(photo, line, look), true)).map((p) => p.text).join(" ")));
+      // Five looks and every one of them the same: no need to keep looking
+      const got = votes.filter((v) => v && v.value);
+      if (got.length >= 5 && got.every((v) => v.value === got[0].value) && countVotes(votes).sure) break;
+    }
+  }
   return { ...countVotes(votes), text: texts.join("\n") };
 }
 
 // Most photos are done on the first try. If not, a smaller copy hides grain and
 // screen lines, and a turned one straightens a photo taken at an angle.
-async function study(blob, due, { source, side, patience, ...how }) {
+async function study(blob, due, { source, side, patience, wanted, ...how }) {
   const photo = await openPhoto(blob, side);
   const started = Date.now();
   let best = null, text = "";
   for (const change of [(p) => p, smaller, (p) => turn(p, -5), (p) => turn(p, 5)]) {
-    if (best && Date.now() - started > patience) break;
+    if (best && (Date.now() - started > patience || !wanted())) break;
     const page = await studyPage(change(photo), due, how);
     text += `\n${page.text}`;
     if (!best || (page.amount && (page.sure || !best.amount))) best = { ...page, seen: [...new Set([...(best ? best.seen : []), ...page.seen])] };
@@ -124,19 +131,53 @@ async function study(blob, due, { source, side, patience, ...how }) {
   return { amount: best.amount, sure: best.sure, seen: best.seen, status: parseReceiptStatus(text), refs: parseReceiptRefs(text), source };
 }
 
-async function readNow(blob, due) {
+async function readNow(blob, due, wanted) {
+  if (!wanted()) return NOTHING;
   if (hasMLKit()) {
-    try { return await deadline(study(blob, due, { source: "mlkit", pieces: mlkitPieces, side: 2000, looks: [LOOKS[3], LOOKS[5], LOOKS[7], LOOKS[9]], plainToo: true, patience: 6000 }), 20000); }
+    try { return await deadline(study(blob, due, { source: "mlkit", pieces: mlkitPieces, side: 2000, looks: [LOOKS[3], LOOKS[5], LOOKS[7], LOOKS[9]], plainToo: true, patience: 6000, wanted }), 20000); }
     catch (e) { console.warn("ML Kit failed, using the backup reader:", e && e.message); }
   }
-  try { return await deadline(study(blob, due, { source: "backup", pieces: backupPieces, side: 1600, looks: LOOKS, patience: 10000 }), 45000); }
+  try { return await deadline(study(blob, due, { source: "backup", pieces: backupPieces, side: 1600, looks: LOOKS, patience: 10000, wanted }), 45000); }
   catch (e) { console.warn("Backup reader failed:", e && e.message); return NOTHING; }
 }
 
-// One photo at a time: the backup reader can't do two at once
+// One photo at a time: the backup reader can't do two at once.
+// wanted: says false once the driver removed the receipt, so a retake never
+// waits behind a photo nobody needs.
 let line = Promise.resolve();
-export function readReceipt(blob, { due }) {
-  const job = line.then(() => readNow(blob, due));
+export function readReceipt(blob, { due, wanted = () => true }) {
+  const job = line.then(() => readNow(blob, due, wanted));
   line = job.catch(() => {});
   return job;
+}
+
+// Which of these photos of one receipt is the clearest? Takes a fraction of a second.
+export async function clearestPhoto(files) {
+  if (files.length < 2) return 0;
+  try {
+    const scores = [];
+    for (const f of files) scores.push(photoQuality(await openPhoto(f, 1000)));
+    return scores.indexOf(Math.max(...scores));
+  } catch (e) {
+    console.warn("Could not compare the photos:", e && e.message);
+    return 0;
+  }
+}
+
+// Reads the clearest photo. The other one is only read if that didn't give a
+// sure answer, so most receipts take the time of one. `both` = both were read.
+export async function readReceiptPhotos(files, { due, onPick, wanted }) {
+  const best = await clearestPhoto(files);
+  if (onPick) onPick(best);
+  const first = await readReceipt(files[best], { due, wanted });
+  if (first.sure || files.length < 2) return { ...first, best, both: false };
+  return addOtherPhoto(files, { ...first, best }, { due, wanted });
+}
+
+// Used before stopping a delivery: is the other photo telling the same story?
+export async function addOtherPhoto(files, reading, { due, wanted }) {
+  const other = 1 - reading.best;
+  const second = await readReceipt(files[other], { due, wanted });
+  const merged = mergeReadings(reading, second);
+  return { ...merged, best: !reading.sure && second.sure ? other : reading.best, both: true };
 }

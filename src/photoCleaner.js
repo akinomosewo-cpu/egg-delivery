@@ -89,3 +89,48 @@ export function closeUp(photo, box, { size, blur, dark, wide }) {
   ctx.drawImage(photo, -(box.left + right) / 2, -(box.top + box.bottom) / 2 - (box.slope || 0) * h);
   return evenOut(c, Math.round(size * 1.2), dark);
 }
+
+// How readable a photo is, as one number. Only good for comparing two photos of
+// the same receipt. Looks for crisp edges (print in focus) in every part of the
+// picture, and takes marks off for parts that are washed out or nearly black.
+export function photoQuality(canvas) {
+  const { width: w, height: h } = canvas;
+  const px = canvas.getContext("2d").getImageData(0, 0, w, h).data;
+  const raw = new Float32Array(w * h);
+  for (let i = 0; i < raw.length; i++) raw[i] = 0.3 * px[4 * i] + 0.59 * px[4 * i + 1] + 0.11 * px[4 * i + 2];
+  // Average each dot with its neighbours, or the grain in a dark photo looks
+  // like crisp print
+  const grey = new Float32Array(w * h);
+  for (let y = 1; y < h - 1; y++) {
+    for (let x = 1; x < w - 1; x++) {
+      const i = y * w + x;
+      grey[i] = (raw[i - w - 1] + raw[i - w] + raw[i - w + 1] + raw[i - 1] + raw[i] + raw[i + 1] + raw[i + w - 1] + raw[i + w] + raw[i + w + 1]) / 9;
+    }
+  }
+  const size = Math.max(16, Math.round(Math.max(w, h) / 24));
+  const edges = [];
+  let lost = 0;
+  for (let top = 2; top + size < h - 1; top += size) {
+    for (let left = 2; left + size < w - 1; left += size) {
+      let steep = 0, bright = 0, white = 0;
+      for (let y = top; y < top + size; y++) {
+        for (let x = left; x < left + size; x++) {
+          const i = y * w + x;
+          // Two dots apart, so camera grain counts for less than real print
+          const dx = grey[i + 1] - grey[i - 1], dy = grey[i + w] - grey[i - w];
+          const e = dx * dx + dy * dy;
+          if (e > 400) steep += e; // weaker than this is grain, not print
+          bright += grey[i];
+          if (grey[i] > 250) white++;
+        }
+      }
+      const dots = size * size;
+      if (white / dots > 0.6 || bright / dots < 18) lost++;
+      edges.push(steep / dots);
+    }
+  }
+  if (!edges.length) return 0;
+  // The busiest half of the picture. A receipt that fills the frame beats a far one.
+  const print = edges.sort((a, b) => b - a).slice(0, Math.ceil(edges.length / 2));
+  return Math.sqrt(print.reduce((a, b) => a + b, 0) / print.length) * (1 - 0.7 * (lost / edges.length));
+}

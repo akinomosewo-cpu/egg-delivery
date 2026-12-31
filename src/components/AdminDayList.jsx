@@ -17,7 +17,7 @@ const STATUS_COLOR = {
   delivered: ["#2F5E14", T.greenBg],
 };
 
-export default function AdminDayList({ drivers, customers, helpers, deliveries, hiddenDeliveries = [], onHide, onPostpone, onUnhide, onDelete }) {
+export default function AdminDayList({ drivers, customers, helpers, deliveries, hiddenDeliveries = [], onHide, onPostpone, onUnhide, onDelete, onScanner }) {
   const [expandedId, setExpandedId] = useState(null);
   const [confirmId, setConfirmId] = useState(null);
   const [showHidden, setShowHidden] = useState(false);
@@ -129,6 +129,10 @@ export default function AdminDayList({ drivers, customers, helpers, deliveries, 
                 </span>
               </div>
 
+              {d.receipt_scan_off && !isOpen && (
+                <div style={{ marginTop: 6 }}><Tag color="#FFFFFF" bg={T.ink}>Receipt scanner off</Tag></div>
+              )}
+
               {owesMore && (
                 <div style={{ marginTop: 6 }}>
                   <Tag color={T.red} bg="#FBEAE6">
@@ -190,6 +194,29 @@ export default function AdminDayList({ drivers, customers, helpers, deliveries, 
                   onClick={(e) => e.stopPropagation()}
                   style={{ marginTop: 10, paddingTop: 10, borderTop: `1px solid ${T.line}`, cursor: "default" }}
                 >
+                  {d.status !== "delivered" && onScanner && (
+                    <div
+                      role="switch"
+                      tabIndex={0}
+                      aria-checked={!d.receipt_scan_off}
+                      aria-label="Receipt scanner"
+                      onClick={() => onScanner(d.id, !d.receipt_scan_off)}
+                      onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); onScanner(d.id, !d.receipt_scan_off); } }}
+                      onKeyUp={(e) => { if (e.key === " ") e.preventDefault(); }}
+                      style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 14, minHeight: 60, padding: "10px 14px", marginBottom: 12, borderRadius: 12, cursor: "pointer", background: d.receipt_scan_off ? T.ink : T.tan, color: d.receipt_scan_off ? "#fff" : T.ink }}
+                    >
+                      <span>
+                        <span style={{ display: "block", fontSize: 15, fontWeight: 900 }}>Receipt scanner {d.receipt_scan_off ? "off" : "on"}</span>
+                        <span style={{ display: "block", fontSize: 12, fontWeight: 600, marginTop: 2, lineHeight: 1.35, color: d.receipt_scan_off ? "#D9D9D2" : "#5E5E58" }}>
+                          {d.receipt_scan_off ? "The driver can carry on after taking photos." : "Driver stuck? Turn it off to let them carry on."}
+                        </span>
+                      </span>
+                      <span aria-hidden="true" style={{ flex: "none", width: 54, height: 32, borderRadius: 16, padding: 3, boxSizing: "border-box", background: d.receipt_scan_off ? "#6E6E68" : T.yolkDark, transition: "background 0.15s ease" }}>
+                        <span style={{ display: "block", width: 26, height: 26, borderRadius: 13, background: "#fff", transform: d.receipt_scan_off ? "none" : "translateX(22px)", transition: "transform 0.15s ease" }} />
+                      </span>
+                    </div>
+                  )}
+
                   {d.crates_assigned > 0 && (
                     <div style={{ fontSize: 12, color: T.mute, marginBottom: 8 }}>
                       Assigned {fmtQty(d.crates_assigned, d.eggs_assigned)}

@@ -13,7 +13,7 @@ export default function ReceiptPhotos({ delivery, size = 70 }) {
     <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
       {photos.map((u, i) => (
         <a key={u} href={u} target="_blank" rel="noreferrer">
-          <img src={u} alt={photos.length > 1 ? `Receipt ${i + 1}` : "Receipt"} style={{ width: size, height: size, objectFit: "cover", borderRadius: 8, border: `1.5px solid ${T.line}`, display: "block" }} />
+          <img src={u} alt={photos.length > 1 ? `Receipt photo ${i + 1}` : "Receipt"} style={{ width: size, height: size, objectFit: "cover", borderRadius: 8, border: `1.5px solid ${T.line}`, display: "block" }} />
         </a>
       ))}
     </div>

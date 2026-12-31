@@ -1,24 +1,13 @@
-import { useEffect, useState, useCallback, useRef } from "react";
+import { Suspense, useEffect, useState, useCallback, useRef } from "react";
 import { supabase, today, logEvent, requestNotificationPermission, notify } from "./supabase";
 import { queueAction, getQueuedActions, removeQueuedAction, queueCount, looksOffline, getPendingPhotoIds, isPendingUrl, hasPendingPhoto, saveSnapshot, loadSnapshot } from "./offlineQueue";
 import { uploadWaitingPhotos, withUploadedLinks, uploading } from "./photoUploader";
 import { tagAsAdmin } from "./notifications";
 import { T } from "./components/ui";
-import AdminPlan from "./components/AdminPlan";
-import AdminDashboard from "./components/AdminDashboard";
-import AdminManage from "./components/AdminManage";
-import AdminReports from "./components/AdminReports";
-import AdminMissingCrates from "./components/AdminMissingCrates";
-import AdminDayList from "./components/AdminDayList";
-import AdminMap from "./components/AdminMap";
-import AdminStock from "./components/AdminStock";
-import ActivityLogTable from "./components/ActivityLogTable";
-import AdminBalances from "./components/AdminBalances";
-import AdminCalendar from "./components/AdminCalendar";
-import AdminWarehouseAttendance from "./components/AdminWarehouseAttendance";
-import AdminReceipts from "./components/AdminReceipts";
 import DriverApp from "./components/DriverApp";
 import ReceiptAlerts from "./components/ReceiptAlerts";
+import AdminLock from "./components/AdminLock";
+import { AdminPlan, AdminDashboard, AdminManage, AdminReports, AdminMissingCrates, AdminDayList, AdminMap, AdminStock, ActivityLogTable, AdminBalances, AdminCalendar, AdminWarehouseAttendance, AdminReceipts } from "./adminTabs";
 
 const ADMIN_PIN = "1003"; // change this to change the admin password
 
@@ -77,8 +66,6 @@ export default function App() {
   const [adminTab, setAdminTab] = useState("plan");
   const [moreOpen, setMoreOpen] = useState(false);
   const [adminUnlocked, setAdminUnlocked] = useState(false); // always asks for the PIN fresh
-  const [pinEntry, setPinEntry] = useState("");
-  const [pinError, setPinError] = useState(false);
   const [drivers, setDrivers] = useState([]);
   const [customers, setCustomers] = useState([]);
   const [helpers, setHelpers] = useState([]);
@@ -108,7 +95,8 @@ export default function App() {
     setHiddenDeliveries(s.hidden);
     setCrateReturns(s.returns);
     setEvents(s.events);
-    setOpenDebts((await withQueuedCollections(s.debts, "collectMissingCrates", "missing_crates")).filter((d) => d.missing_crates > 0));
+    const debts = await withQueuedCollections(s.debts, "collectMissingCrates", "missing_crates");
+    setOpenDebts(debts.some((d) => !(d.missing_crates > 0)) ? debts.filter((d) => d.missing_crates > 0) : debts);
     setDriverLocations(s.locations);
     setStockEntries(s.stock);
     setAllDeliveriesForStock(await withQueuedCollections(s.all, "collectEmptyCrates", "empty_crates_left"));
@@ -116,32 +104,36 @@ export default function App() {
     const queued = saved
       .filter((q) => q.actionName === "addStockCount")
       .map((q) => ({ id: q.id, driver_id: q.args[0], count_type: q.args[1], amount_small: q.args[2], amount_medium: q.args[3], amount_large: q.args[4], work_date: new Date(q.createdAt).toLocaleDateString("en-CA"), created_at: new Date(q.createdAt).toISOString() }));
-    setStockCounts([...queued, ...s.counts]);
+    setStockCounts(queued.length ? [...queued, ...s.counts] : s.counts);
     const queuedPayments = saved
       .filter((q) => q.actionName === "recordPayment")
       .map((q) => ({ id: q.id, customer_id: q.args[0], amount: q.args[1], photo_url: null, note: q.args[3], created_at: new Date(q.createdAt).toISOString() }));
-    setCustomerPayments([...queuedPayments, ...s.payments]);
+    setCustomerPayments(queuedPayments.length ? [...queuedPayments, ...s.payments] : s.payments);
   }, []);
   const lastData = useRef(null);   // newest server data we've had
   const lastSaved = useRef(0);
 
   // ---- Load everything for today ----
-  const loadAll = useCallback(async () => {
+  // light: only what changes during the day. The long lists (every delivery ever
+  // made, for stock and balances) are left out and keep their last copy.
+  const fetchAll = useCallback(async (light) => {
+    const old = lastData.current;
+    const skip = (key) => (light && old && old.date === today() ? Promise.resolve({ data: old[key], error: null }) : null);
     try {
       const [drv, cus, hlp, del, hiddenDel, ret, evt, debts, locs, stock, allDel, counts, payments] = await Promise.all([
-        supabase.from("drivers").select("*").eq("active", true).order("name"),
-        supabase.from("customers").select("*").eq("active", true).order("name"),
-        supabase.from("helpers").select("*").eq("active", true).order("name"),
+        skip("drivers") || supabase.from("drivers").select("*").eq("active", true).order("name"),
+        skip("customers") || supabase.from("customers").select("*").eq("active", true).order("name"),
+        skip("helpers") || supabase.from("helpers").select("*").eq("active", true).order("name"),
         supabase.from("deliveries").select("*").eq("delivery_date", today()).is("hidden_until", null).order("created_at"),
         supabase.from("deliveries").select("*").gte("hidden_until", today()).order("delivery_date"),
         supabase.from("crate_returns").select("*").eq("return_date", today()),
         supabase.from("delivery_events").select("*").order("event_date", { ascending: false }).order("created_at", { ascending: true }).limit(300),
         supabase.from("deliveries").select("*").gt("missing_crates", 0).eq("missing_crates_resolved", false).order("delivery_date"),
         supabase.from("driver_locations").select("*"),
-        supabase.from("stock_entries").select("*"),
-        supabase.from("deliveries").select("id, driver_id, customer_id, crates_assigned, price_due, payment_collected, missing_crates, missing_crates_resolved, backorder_crates, empty_crates_left, delivery_date"), // all-time — used for stock math and customer balances
-        supabase.from("stock_counts").select("*").order("created_at", { ascending: false }).limit(50),
-        supabase.from("customer_payments").select("*").order("created_at", { ascending: false }),
+        skip("stock") || supabase.from("stock_entries").select("*"),
+        skip("all") || supabase.from("deliveries").select("id, driver_id, customer_id, crates_assigned, price_due, payment_collected, missing_crates, missing_crates_resolved, backorder_crates, empty_crates_left, delivery_date"), // all-time — used for stock math and customer balances
+        skip("counts") || supabase.from("stock_counts").select("*").order("created_at", { ascending: false }).limit(50),
+        skip("payments") || supabase.from("customer_payments").select("*").order("created_at", { ascending: false }),
       ]);
       const firstError = drv.error || cus.error || hlp.error || del.error || hiddenDel.error || ret.error || evt.error || debts.error || locs.error || stock.error || allDel.error || counts.error || payments.error;
       if (firstError) throw firstError;
@@ -150,6 +142,8 @@ export default function App() {
         hidden: hiddenDel.data || [], returns: ret.data, events: evt.data, debts: debts.data, locations: locs.data,
         stock: stock.data, all: allDel.data, counts: counts.data, payments: payments.data,
       };
+      // Same as last time? Keep the old list, so the screen has nothing to redraw
+      if (old) for (const k of Object.keys(data)) if (data[k] !== old[k] && JSON.stringify(data[k]) === JSON.stringify(old[k])) data[k] = old[k];
       lastData.current = data;
       await showData(data);
       if (Date.now() - lastSaved.current > 15000) {
@@ -169,6 +163,32 @@ export default function App() {
     }
   }, [showData]);
 
+  // Ten changes at once used to mean ten full reloads. Now there's one running,
+  // and at most one more after it.
+  const refresh = useRef(null); // { promise, again: null | "light" | "full" }
+  const loadAll = useCallback((how) => {
+    const light = how === "light";
+    if (refresh.current) {
+      if (refresh.current.again !== "full") refresh.current.again = light ? "light" : "full";
+      return refresh.current.promise;
+    }
+    const run = { again: null, promise: null };
+    refresh.current = run;
+    run.promise = (async () => {
+      try {
+        await fetchAll(light);
+        while (run.again) {
+          const next = run.again;
+          run.again = null;
+          await fetchAll(next === "light");
+        }
+      } finally {
+        refresh.current = null;
+      }
+    })();
+    return run.promise;
+  }, [fetchAll]);
+
   // Show the saved copy right away on opening — with no signal it's all there is
   useEffect(() => {
     loadSnapshot()
@@ -182,17 +202,66 @@ export default function App() {
       .catch((e) => console.warn("No offline copy:", e && e.message));
   }, [showData]);
 
+  // ---- Receipt scanner on/off, per delivery ----
+  const noteScanner = useCallback((id, off) => {
+    const put = (rows) => (rows.some((d) => d.id === id && !!d.receipt_scan_off !== !!off) ? rows.map((d) => (d.id === id ? { ...d, receipt_scan_off: !!off } : d)) : rows);
+    if (lastData.current) lastData.current = { ...lastData.current, deliveries: put(lastData.current.deliveries) };
+    setDeliveries(put);
+  }, []);
+
+  // Admin side
+  const setScanner = async (id, off) => {
+    noteScanner(id, off);
+    const { error } = await supabase.from("deliveries").update({ receipt_scan_off: off }).eq("id", id);
+    if (!error) return;
+    noteScanner(id, !off);
+    alert(/receipt_scan_off/.test(error.message || "")
+      ? "The scanner switch isn't set up in the database yet. Run this in Supabase:\n\nALTER TABLE deliveries ADD COLUMN IF NOT EXISTS receipt_scan_off boolean NOT NULL DEFAULT false;"
+      : "Could not change the scanner. Check your internet and try again.");
+  };
+
+  // Driver side: a tiny question every 3 seconds while the receipt screen is
+  // open. The normal refresh pauses during photo uploads, and this one doesn't.
+  const watchScanner = useCallback((id) => {
+    let stopped = false;
+    let timer;
+    const ask = async () => {
+      if (navigator.onLine) {
+        try {
+          const { data, error } = await supabase.from("deliveries").select("id, receipt_scan_off").eq("id", id);
+          if (stopped || (error && /receipt_scan_off/.test(error.message || ""))) return; // no such column on this database
+          if (!error && data && data[0]) noteScanner(id, data[0].receipt_scan_off);
+        } catch { /* no signal: ask again in a moment */ }
+      }
+      if (!stopped) timer = setTimeout(ask, 3000);
+    };
+    timer = setTimeout(ask, 1000);
+    return () => { stopped = true; clearTimeout(timer); };
+  }, [noteScanner]);
+
   // ---- Realtime: any change re-syncs everyone, and pings the admin on new deliveries ----
   useEffect(() => {
     loadAll();
     const channel = supabase
       .channel("live-updates")
-      .on("postgres_changes", { event: "*", schema: "public", table: "deliveries" }, loadAll)
-      .on("postgres_changes", { event: "*", schema: "public", table: "crate_returns" }, loadAll)
-      .on("postgres_changes", { event: "*", schema: "public", table: "drivers" }, loadAll)
-      .on("postgres_changes", { event: "*", schema: "public", table: "customers" }, loadAll)
-      .on("postgres_changes", { event: "*", schema: "public", table: "helpers" }, loadAll)
-      .on("postgres_changes", { event: "*", schema: "public", table: "driver_locations" }, loadAll)
+      .on("postgres_changes", { event: "*", schema: "public", table: "deliveries" }, (change) => {
+        // Turning the scanner off has to reach the driver at once, so it doesn't
+        // wait for the full refresh.
+        if (change.new && "receipt_scan_off" in change.new) noteScanner(change.new.id, change.new.receipt_scan_off);
+        loadAll();
+      })
+      .on("postgres_changes", { event: "*", schema: "public", table: "crate_returns" }, () => loadAll())
+      .on("postgres_changes", { event: "*", schema: "public", table: "drivers" }, () => loadAll())
+      .on("postgres_changes", { event: "*", schema: "public", table: "customers" }, () => loadAll())
+      .on("postgres_changes", { event: "*", schema: "public", table: "helpers" }, () => loadAll())
+      .on("postgres_changes", { event: "*", schema: "public", table: "driver_locations" }, (change) => {
+        // Drivers move all day. Move just that pin instead of reloading everything.
+        const row = change.new;
+        if (!row || !row.driver_id) return loadAll("light");
+        const put = (rows) => (rows.some((r) => r.driver_id === row.driver_id) ? rows.map((r) => (r.driver_id === row.driver_id ? { ...r, ...row } : r)) : [...rows, row]);
+        if (lastData.current) lastData.current = { ...lastData.current, locations: put(lastData.current.locations || []) };
+        setDriverLocations(put);
+      })
       .on("postgres_changes", { event: "INSERT", schema: "public", table: "delivery_events" }, (payload) => {
         loadAll();
         const row = payload.new;
@@ -202,7 +271,7 @@ export default function App() {
       })
       .subscribe();
     return () => supabase.removeChannel(channel);
-  }, [loadAll]);
+  }, [loadAll, noteScanner]);
 
   // Backup for realtime: silently re-fetch every 5 seconds in case a realtime
   // event gets missed (weak signal, brief disconnect, etc). No spinner, no
@@ -213,13 +282,22 @@ export default function App() {
     let stopped = false;
     let timer;
     const next = (ms) => { timer = setTimeout(tick, ms); };
+    let turn = 0;
     const tick = async () => {
       const t0 = Date.now();
-      if (!uploading) await loadAll();
+      // The long lists only every 12th time (about once a minute)
+      if (!uploading && !document.hidden) await loadAll(++turn % 12 ? "light" : "full");
       if (!stopped) next(Math.min(60000, Math.max(5000, (Date.now() - t0) * 3)));
     };
     next(5000);
     return () => { stopped = true; clearTimeout(timer); };
+  }, [loadAll]);
+
+  // Coming back to the app shows what's new straight away
+  useEffect(() => {
+    const back = () => { if (!document.hidden) loadAll(); };
+    document.addEventListener("visibilitychange", back);
+    return () => document.removeEventListener("visibilitychange", back);
   }, [loadAll]);
 
   // Offline queue: the ONE place queued actions get replayed. Runs on
@@ -1016,71 +1094,9 @@ export default function App() {
         {loading ? (
           <div style={{ textAlign: "center", color: T.mute, padding: 50 }}>Loading…</div>
         ) : device === "admin" && !adminUnlocked ? (
-          <div style={{ display: "flex", flexDirection: "column", alignItems: "center", gap: 14, paddingTop: 30 }}>
-            <div style={{ fontWeight: 900, fontSize: 22 }}>Admin</div>
-            <div style={{ color: T.mute, fontSize: 13, fontWeight: 600 }}>Enter PIN to continue</div>
-            <div style={{ display: "flex", gap: 10 }}>
-              {[0, 1, 2, 3].map((i) => (
-                <div
-                  key={i}
-                  style={{
-                    width: 16,
-                    height: 16,
-                    borderRadius: 99,
-                    border: `2px solid ${pinError ? T.red : T.yolkDark}`,
-                    background: pinEntry.length > i ? (pinError ? T.red : T.yolkDark) : "transparent",
-                  }}
-                />
-              ))}
-            </div>
-            {pinError && (
-              <div style={{ color: T.red, fontSize: 13, fontWeight: 700 }}>Wrong PIN — try again</div>
-            )}
-            <div style={{ display: "grid", gridTemplateColumns: "repeat(3, 70px)", gap: 10, marginTop: 6 }}>
-              {["1", "2", "3", "4", "5", "6", "7", "8", "9", "", "0", "⌫"].map((k, i) =>
-                k === "" ? (
-                  <div key={i} />
-                ) : (
-                  <button
-                    key={i}
-                    onClick={() => {
-                      setPinError(false);
-                      if (k === "⌫") {
-                        setPinEntry((p) => p.slice(0, -1));
-                        return;
-                      }
-                      const next = (pinEntry + k).slice(0, 4);
-                      setPinEntry(next);
-                      if (next.length === 4) {
-                        if (next === ADMIN_PIN) {
-                          unlockAdmin();
-                          setPinEntry("");
-                        } else {
-                          setPinError(true);
-                          setPinEntry("");
-                        }
-                      }
-                    }}
-                    style={{
-                      height: 62,
-                      borderRadius: 16,
-                      border: `1.5px solid ${T.line}`,
-                      background: T.card,
-                      fontSize: 22,
-                      fontWeight: 800,
-                      color: T.ink,
-                      cursor: "pointer",
-                      fontFamily: "inherit",
-                    }}
-                  >
-                    {k}
-                  </button>
-                )
-              )}
-            </div>
-          </div>
+          <AdminLock pin={ADMIN_PIN} onUnlock={unlockAdmin} />
         ) : device === "admin" ? (
-          <>
+          <Suspense fallback={<div style={{ textAlign: "center", color: "#5E5E58", fontWeight: 700, paddingTop: 40 }}>Opening…</div>}>
             <div style={{ display: "flex", alignItems: "center", gap: 18, marginBottom: 16, borderBottom: `1.5px solid ${T.line}`, flexWrap: "wrap", position: "relative" }}>
               {[
                 { key: "plan", label: "Plan" },
@@ -1253,7 +1269,7 @@ export default function App() {
             ) : adminTab === "calendar" ? (
               <AdminCalendar customers={customers} allDeliveries={allDeliveriesForStock} />
             ) : adminTab === "today" ? (
-              <AdminDayList drivers={drivers} customers={customers} helpers={helpers} deliveries={deliveries} hiddenDeliveries={hiddenDeliveries} onHide={hideDelivery} onPostpone={postponeDelivery} onUnhide={unhideDelivery} onDelete={removeDelivery} />
+              <AdminDayList drivers={drivers} customers={customers} helpers={helpers} deliveries={deliveries} hiddenDeliveries={hiddenDeliveries} onHide={hideDelivery} onPostpone={postponeDelivery} onUnhide={unhideDelivery} onDelete={removeDelivery} onScanner={setScanner} />
             ) : adminTab === "missing" ? (
               <AdminMissingCrates
                 customers={customers}
@@ -1282,7 +1298,7 @@ export default function App() {
                 deactivateHelper={deactivateHelper}
               />
             )}
-          </>
+          </Suspense>
         ) : (
           <DriverApp
             drivers={drivers}
@@ -1297,6 +1313,7 @@ export default function App() {
             submitPartialDelivery={submitPartialDelivery}
             markDelivered={markDelivered}
             saveReceiptCheck={saveReceiptCheck}
+            watchScanner={watchScanner}
             resolveMissingCrates={resolveMissingCrates}
             collectMissingCrates={collectMissingCrates}
             collectEmptyCrates={collectEmptyCrates}

@@ -4,7 +4,7 @@ import { uploadPhoto } from "../photoUploader";
 import { tagAsDriver } from "../notifications";
 import { queueAction, looksOffline, hasPendingPhoto } from "../offlineQueue";
 import { naira } from "../receiptCheck";
-import ReceiptStep from "./ReceiptStep";
+import ReceiptStep, { ScannerOffBanner } from "./ReceiptStep";
 
 
 const sizesLine = (d) => {
@@ -66,6 +66,7 @@ export default function DriverApp({
   submitPartialDelivery,
   markDelivered,
   saveReceiptCheck,
+  watchScanner,
   resolveMissingCrates,
   collectMissingCrates,
   collectEmptyCrates,
@@ -628,6 +629,7 @@ export default function DriverApp({
                 <ReceiptStep
                   key={stop.id}
                   stop={stop}
+                  watchScanner={watchScanner}
                   onSave={(check) => saveReceiptCheck(stop.id, check, { driver_id: driverId, customer_id: stop.customer_id })}
                   onPass={(check) => setReceiptCheck(stop.id, check)}
                 />
@@ -636,9 +638,12 @@ export default function DriverApp({
 
             return (
               <>
+                {receipt && receipt.scanOff && (
+                  <div style={{ marginBottom: 12 }}><ScannerOffBanner>Your receipt photos are saved. Carry on with the delivery.</ScannerOffBanner></div>
+                )}
                 {receipt && (
-                  <div style={{ background: receipt.ok ? T.greenBg : "#FBEAE6", color: receipt.ok ? "#2F5E14" : T.red, borderRadius: 14, padding: "6px 6px 6px 14px", minHeight: 48, fontSize: 14, fontWeight: 800, marginBottom: 18, display: "flex", alignItems: "center", justifyContent: "space-between", gap: 10 }}>
-                    <span>{receipt.ok ? `Receipt checked: ${naira(receipt.paid)}` : `Paid ${naira(receipt.paid)}. Boss said go ahead.`}</span>
+                  <div style={{ background: receipt.ok || receipt.scanOff ? T.greenBg : "#FBEAE6", color: receipt.ok || receipt.scanOff ? "#2F5E14" : T.red, borderRadius: 14, padding: "6px 6px 6px 14px", minHeight: 48, fontSize: 14, fontWeight: 800, marginBottom: 18, display: "flex", alignItems: "center", justifyContent: "space-between", gap: 10 }}>
+                    <span>{receipt.scanOff ? `Receipt saved: ${naira(receipt.paid)}` : receipt.ok ? `Receipt checked: ${naira(receipt.paid)}` : `Paid ${naira(receipt.paid)}. Boss said go ahead.`}</span>
                     <button onClick={() => setReceiptCheck(stop.id, null)} style={{ minHeight: 40, padding: "0 12px", border: "none", background: "none", color: "inherit", fontFamily: "inherit", fontSize: 14, fontWeight: 800, textDecoration: "underline", cursor: "pointer" }}>Redo</button>
                   </div>
                 )}
