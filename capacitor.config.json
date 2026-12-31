@@ -5,6 +5,13 @@
   "plugins": {
     "CapacitorUpdater": {
       "appId": "com.cosng.cosng"
+    },
+    "PushNotifications": {
+      "presentationOptions": [
+        "banner",
+        "list",
+        "sound"
+      ]
     }
   },
   "ios": {
@@ -13,8 +20,7 @@
       "@capacitor/camera",
       "@capacitor/filesystem",
       "@capacitor/push-notifications",
-      "@capgo/capacitor-updater",
-      "onesignal-cordova-plugin"
+      "@capgo/capacitor-updater"
     ]
   },
   "android": {
@@ -23,8 +29,7 @@
       "@capacitor/camera",
       "@capacitor/filesystem",
       "@capacitor/push-notifications",
-      "@capgo/capacitor-updater",
-      "onesignal-cordova-plugin"
+      "@capgo/capacitor-updater"
     ]
   }
 }

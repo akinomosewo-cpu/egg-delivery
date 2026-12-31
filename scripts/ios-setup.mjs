@@ -1,20 +1,72 @@
-// Adds the line iPhones require before an app may use Face ID. Safe to run again.
+// Finishes the iPhone project on the Mac: Face ID and notifications.
+// Runs as part of "npm run ios". Safe to run again and again.
 import fs from "node:fs";
+import path from "node:path";
 
-const file = process.argv[2] || "ios/App/App/Info.plist";
-if (!fs.existsSync(file)) {
-  console.error(`Not found: ${file}. Run this on the Mac, inside the egg-delivery folder.`);
-  process.exit(1);
-}
-const text = fs.readFileSync(file, "utf8");
-if (text.includes("NSFaceIDUsageDescription")) {
-  console.log("Face ID is already set up.");
-} else {
+const root = process.argv[2] || "ios/App";
+const at = (...p) => path.join(root, ...p);
+const stop = (why) => { console.error(`\nSTOPPED: ${why}\nSend this message to Claude.\n`); process.exit(1); };
+const say = (what) => console.log(`  ${what}`);
+if (!fs.existsSync(at("App", "Info.plist"))) stop(`Can't find ${at("App", "Info.plist")}. Run this on the Mac, inside the egg-delivery folder.`);
+
+// 1. Face ID
+const plist = at("App", "Info.plist");
+let text = fs.readFileSync(plist, "utf8");
+if (!text.includes("NSFaceIDUsageDescription")) {
   const end = text.lastIndexOf("</dict>");
-  if (end < 0) {
-    console.error("Could not read Info.plist. Send this message to Claude.");
-    process.exit(1);
-  }
-  fs.writeFileSync(file, `${text.slice(0, end)}\t<key>NSFaceIDUsageDescription</key>\n\t<string>Open Admin quickly without typing your PIN.</string>\n${text.slice(end)}`);
-  console.log("Face ID is set up.");
+  if (end < 0) stop("Can't read Info.plist.");
+  fs.writeFileSync(plist, `${text.slice(0, end)}\t<key>NSFaceIDUsageDescription</key>\n\t<string>Open Admin quickly without typing your PIN.</string>\n${text.slice(end)}`);
 }
+say("Face ID: ready");
+
+// 2. Passing Apple's answer on to the app. Without these two functions the
+//    iPhone says yes to notifications but the app never finds out.
+const delegate = at("App", "AppDelegate.swift");
+if (!fs.existsSync(delegate)) stop("Can't find AppDelegate.swift.");
+text = fs.readFileSync(delegate, "utf8");
+if (/Messaging\.messaging\(\)|MessagingDelegate/.test(text)) stop("AppDelegate.swift still has the old Firebase messaging code. Send Claude that file too.");
+if (!text.includes("capacitorDidRegisterForRemoteNotifications")) {
+  if (/didRegisterForRemoteNotificationsWithDeviceToken/.test(text)) stop("AppDelegate.swift handles notifications in a way I don't know. Send Claude that file too.");
+  const end = text.lastIndexOf("}");
+  const code = `
+    func application(_ application: UIApplication, didRegisterForRemoteNotificationsWithDeviceToken deviceToken: Data) {
+        NotificationCenter.default.post(name: .capacitorDidRegisterForRemoteNotifications, object: deviceToken)
+    }
+
+    func application(_ application: UIApplication, didFailToRegisterForRemoteNotificationsWithError error: Error) {
+        NotificationCenter.default.post(name: .capacitorDidFailToRegisterForRemoteNotifications, object: error)
+    }
+`;
+  fs.writeFileSync(delegate, `${text.slice(0, end).trimEnd()}\n${code}}\n`);
+}
+say("Notifications, app code: ready");
+
+// 3. The Push Notifications permission in the Xcode project
+const project = at("App.xcodeproj", "project.pbxproj");
+if (!fs.existsSync(project)) stop("Can't find the Xcode project file.");
+text = fs.readFileSync(project, "utf8");
+const already = text.match(/CODE_SIGN_ENTITLEMENTS = "?([^";]+)"?;/);
+const file = already ? already[1] : "App/App.entitlements";
+const full = at(file);
+const line = "\t<key>aps-environment</key>\n\t<string>development</string>\n"; // Xcode switches this to production when you upload
+if (!fs.existsSync(full)) {
+  fs.writeFileSync(full, `<?xml version="1.0" encoding="UTF-8"?>\n<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">\n<plist version="1.0">\n<dict>\n${line}</dict>\n</plist>\n`);
+} else {
+  const ent = fs.readFileSync(full, "utf8");
+  if (!ent.includes("aps-environment")) {
+    fs.writeFileSync(full, /<dict\s*\/>/.test(ent) ? ent.replace(/<dict\s*\/>/, `<dict>\n${line}</dict>`) : ent.replace(/<\/dict>(?![\s\S]*<\/dict>)/, `${line}</dict>`));
+  }
+}
+// Both the test build and the uploaded build have to point at that file
+const fixed = text.replace(/buildSettings = \{[\s\S]*?\n\t\t\t\};/g, (block) =>
+  block.includes("INFOPLIST_FILE = App/Info.plist;") && !block.includes("CODE_SIGN_ENTITLEMENTS")
+    ? block.replace("INFOPLIST_FILE = App/Info.plist;", `CODE_SIGN_ENTITLEMENTS = ${file};\n\t\t\t\tINFOPLIST_FILE = App/Info.plist;`)
+    : block);
+if (!fixed.includes("CODE_SIGN_ENTITLEMENTS")) stop("Couldn't switch on Push Notifications in the Xcode project.");
+if (fixed !== text) fs.writeFileSync(project, fixed);
+say("Notifications, Xcode permission: ready");
+
+// 4. The app ID has to match the one Apple has
+const ids = [...new Set([...fixed.matchAll(/PRODUCT_BUNDLE_IDENTIFIER = "?([^";]+)"?;/g)].map((m) => m[1]))];
+if (ids.includes("com.cosng.eggdelivery")) say("App ID: com.cosng.eggdelivery");
+else console.warn(`\n  CHECK THIS: the app ID in Xcode is ${ids.join(", ")}.\n  In Xcode, open App > Signing & Capabilities and set Bundle Identifier to com.cosng.eggdelivery\n`);
