@@ -70,3 +70,12 @@ say("Notifications, Xcode permission: ready");
 const ids = [...new Set([...fixed.matchAll(/PRODUCT_BUNDLE_IDENTIFIER = "?([^";]+)"?;/g)].map((m) => m[1]))];
 if (ids.includes("com.cosng.eggdelivery")) say("App ID: com.cosng.eggdelivery");
 else console.warn(`\n  CHECK THIS: the app ID in Xcode is ${ids.join(", ")}.\n  In Xcode, open App > Signing & Capabilities and set Bundle Identifier to com.cosng.eggdelivery\n`);
+
+// 5. The splash screen picture
+const splash = at("App", "Assets.xcassets", "Splash.imageset");
+if (fs.existsSync("resources/splash-ios.png") && fs.existsSync(path.join(splash, "Contents.json"))) {
+  const names = JSON.parse(fs.readFileSync(path.join(splash, "Contents.json"), "utf8")).images.map((i) => i.filename).filter(Boolean);
+  names.forEach((n) => fs.copyFileSync("resources/splash-ios.png", path.join(splash, n)));
+  if (names.length) say("Splash screen: ready");
+  else console.warn("  CHECK THIS: the splash screen in Xcode has no pictures to replace.");
+} else console.warn("  CHECK THIS: couldn't find the splash screen in Xcode.");

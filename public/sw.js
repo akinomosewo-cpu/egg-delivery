@@ -12,7 +12,7 @@ self.addEventListener("install", (event) => {
       const html = await page.clone().text();
       await cache.put("/", page);
       const assets = [...html.matchAll(/(?:src|href)="(\/[^"]+)"/g)].map((m) => m[1]);
-      await Promise.allSettled([...new Set([...assets, "/splash-full.png"])].map((u) => cache.add(u)));
+      await Promise.allSettled([...new Set([...assets, "/logo.webp", "/logo-mark.webp", "/eggs.svg"])].map((u) => cache.add(u)));
       await self.skipWaiting();
     })()
   );

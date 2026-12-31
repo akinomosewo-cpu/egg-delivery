@@ -2,6 +2,7 @@
   "appId": "com.cosng.cosng",
   "appName": "COSNG DRIVERS",
   "webDir": "dist",
+  "backgroundColor": "#F4F7EE",
   "plugins": {
     "CapacitorUpdater": {
       "appId": "com.cosng.cosng"

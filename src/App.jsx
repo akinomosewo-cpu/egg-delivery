@@ -984,6 +984,7 @@ export default function App() {
       <div style={{ maxWidth: 460, margin: "0 auto", padding: "14px 16px 0" }}>
         {/* Mode switcher */}
         <div style={{ display: "flex", gap: 8, marginBottom: 18 }}>
+          <img src="/logo-mark.webp" alt="CosNg" width="61" height="44" style={{ alignSelf: "center", flex: "none", marginRight: 2 }} />
           <div style={{ display: "flex", background: T.tan, borderRadius: 12, padding: 4, flex: 1 }}>
             {[
               { key: "driver", label: "Driver" },

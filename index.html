@@ -5,6 +5,8 @@
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
     <title>COSNG</title>
+    <link rel="preload" as="image" href="/logo.webp" />
+    <link rel="preload" as="image" href="/eggs.svg" />
   </head>
   <body>
     <!-- Persistent translucent wallpaper — sits behind every screen, all the time -->
@@ -15,6 +17,7 @@
       pointer-events: none;
       background: #F4F7EE url('/eggs.svg') repeat;
       background-size: 240px 280px;
+      background-position: 90px 12px;
     "></div>
 
     <div id="root" style="position: relative; z-index: 1;"></div>
@@ -27,14 +30,22 @@
       inset: 0;
       z-index: 9999;
       pointer-events: none;
-      background: #A3CC52 url('/splash-full.png') center center / cover no-repeat;
+      background:
+        radial-gradient(ellipse min(40vw, 215px) min(42vw, 225px) at center, #F4F7EE 62%, rgba(244, 247, 238, 0) 100%),
+        #F4F7EE url('/eggs.svg') center / 240px 280px repeat;
       display: flex;
-    "></div>
+      align-items: center;
+      justify-content: center;
+    "><img src="/logo.webp" alt="CosNg" style="width: min(58vw, 300px); height: auto" /></div>
     <script>
       (function () {
         var removed = false;
+        var started = Date.now();
         function remove() {
           if (removed) return;
+          // Up for at least 0.7 seconds, or a fast phone would only flash the logo
+          var wait = 700 - (Date.now() - started);
+          if (wait > 0) { setTimeout(remove, wait); return; }
           var el = document.getElementById('boot-splash');
           if (el) {
             el.style.transition = 'opacity 0.25s ease';
