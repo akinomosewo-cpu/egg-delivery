@@ -625,6 +625,9 @@ export default function App() {
       const last = (past || []).sort((a, b) => new Date(b.created_at) - new Date(a.created_at))[0];
       if (last && last.event_type === event_type && last.detail === detail) return; // this exact check was just saved
       const { error: e2 } = await supabase.from("delivery_events").insert({ driver_id: ctx.driver_id, customer_id: ctx.customer_id, delivery_id: id, event_type, detail, event_date: today() });
+      // The database refuses this kind of event (an old rule lists the allowed
+      // names). Retrying can't help, and it must never hold up the delivery.
+      if (e2 && e2.code === "23514") return console.error("Receipt event refused by the database:", e2.message);
       if (e2) throw e2;
     };
     const { error } = await supabase.from("deliveries").update({ payment_collected: check.paid || 0 }).eq("id", id);
