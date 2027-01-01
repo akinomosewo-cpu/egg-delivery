@@ -2,6 +2,7 @@ import { useState } from "react";
 import { T, Btn, TextInput } from "./ui";
 import { getStorageUsage } from "../supabase";
 import PhoneAlerts from "./PhoneAlerts";
+import AlertSettings from "./AlertSettings";
 
 export default function AdminManage({ drivers, customers, helpers, addDriver, deactivateDriver, addCustomer, deactivateCustomer, addHelper, deactivateHelper }) {
   const [dName, setDName] = useState("");
@@ -69,6 +70,7 @@ export default function AdminManage({ drivers, customers, helpers, addDriver, de
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 16 }}>
       <PhoneAlerts />
+      <AlertSettings />
       {/* Drivers */}
       <div style={section}>
         <div style={{ fontWeight: 800, fontSize: 15, marginBottom: 12 }}>Drivers</div>
