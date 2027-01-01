@@ -79,3 +79,37 @@ if (fs.existsSync("resources/splash-ios.png") && fs.existsSync(path.join(splash,
   if (names.length) say("Splash screen: ready");
   else console.warn("  CHECK THIS: the splash screen in Xcode has no pictures to replace.");
 } else console.warn("  CHECK THIS: couldn't find the splash screen in Xcode.");
+
+// 6. A shared build scheme, so Xcode Cloud knows what to build
+const scheme = at("App.xcodeproj", "xcshareddata", "xcschemes", "App.xcscheme");
+if (!fs.existsSync(scheme)) {
+  const target = fixed.match(/([0-9A-F]{24}) \/\* App \*\/ = \{\s*isa = PBXNativeTarget;/);
+  if (!target) stop("Can't find the app inside the Xcode project.");
+  const app = (pad) => `${pad}<BuildableReference\n${pad}   BuildableIdentifier = "primary"\n${pad}   BlueprintIdentifier = "${target[1]}"\n${pad}   BuildableName = "App.app"\n${pad}   BlueprintName = "App"\n${pad}   ReferencedContainer = "container:App.xcodeproj">\n${pad}</BuildableReference>`;
+  const run = `      <BuildableProductRunnable runnableDebuggingMode = "0">\n${app("         ")}\n      </BuildableProductRunnable>`;
+  fs.mkdirSync(path.dirname(scheme), { recursive: true });
+  fs.writeFileSync(scheme, `<?xml version="1.0" encoding="UTF-8"?>
+<Scheme LastUpgradeVersion = "1600" version = "1.7">
+   <BuildAction parallelizeBuildables = "YES" buildImplicitDependencies = "YES">
+      <BuildActionEntries>
+         <BuildActionEntry buildForTesting = "YES" buildForRunning = "YES" buildForProfiling = "YES" buildForArchiving = "YES" buildForAnalyzing = "YES">
+${app("            ")}
+         </BuildActionEntry>
+      </BuildActionEntries>
+   </BuildAction>
+   <TestAction buildConfiguration = "Debug" selectedDebuggerIdentifier = "Xcode.DebuggerFoundation.Debugger.LLDB" selectedLauncherIdentifier = "Xcode.DebuggerFoundation.Launcher.LLDB" shouldUseLaunchSchemeArgsEnv = "YES">
+   </TestAction>
+   <LaunchAction buildConfiguration = "Debug" selectedDebuggerIdentifier = "Xcode.DebuggerFoundation.Debugger.LLDB" selectedLauncherIdentifier = "Xcode.DebuggerFoundation.Launcher.LLDB" launchStyle = "0" useCustomWorkingDirectory = "NO" ignoresPersistentStateOnLaunch = "NO" debugDocumentVersioning = "YES" debugServiceExtension = "internal" allowLocationSimulation = "YES">
+${run}
+   </LaunchAction>
+   <ProfileAction buildConfiguration = "Release" shouldUseLaunchSchemeArgsEnv = "YES" savedToolIdentifier = "" useCustomWorkingDirectory = "NO" debugDocumentVersioning = "YES">
+${run}
+   </ProfileAction>
+   <AnalyzeAction buildConfiguration = "Debug">
+   </AnalyzeAction>
+   <ArchiveAction buildConfiguration = "Release" revealArchiveInOrganizer = "YES">
+   </ArchiveAction>
+</Scheme>
+`);
+}
+say("Online builds: ready");

@@ -22,9 +22,23 @@ dist-ssr
 *.njsproj
 *.sln
 *.sw?
-ios/
-ios/
-ios/
+
+# The iPhone project is on GitHub so Xcode Cloud can build it. These parts are
+# remade on every build, or belong to one Mac only.
+ios/App/build
+ios/App/output
+ios/App/Pods
+ios/App/App/public
+ios/App/App/capacitor.config.json
+ios/App/App/config.xml
+ios/capacitor-cordova-ios-plugins
+ios/DerivedData
+**/DerivedData
+**/xcuserdata
+*.p8
+*.p12
+*.mobileprovision
+*.cer
 
 # Signs live updates. Never put this on GitHub; keep a backup.
 hotcodepush-private-key.pem

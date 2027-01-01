@@ -9,6 +9,7 @@
     "lint": "oxlint",
     "preview": "vite preview",
     "ios": "vite build && cap sync ios && node scripts/ios-setup.mjs && cap open ios",
+    "ios-files": "vite build && cap sync ios && node scripts/ios-setup.mjs",
     "send-update": "vite build && npx hotcodepush release create --private-key-path hotcodepush-private-key.pem",
     "android": "vite build && cap sync android && cap open android"
   },
